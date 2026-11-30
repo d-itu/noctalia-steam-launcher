@@ -1,0 +1,130 @@
+local steamLibrary = require("./lib/steam_library.luau")
+
+local REFRESH_SECONDS = 30
+local MAX_RESULTS = 50
+local apps = {}
+local byId = {}
+local lastScan = nil
+local scanning = false
+local currentQuery = nil
+
+local function excludedPrefixes()
+  local values = {}
+  for _, prefix in ipairs(noctalia.getConfig("excluded_name_prefixes") or {}) do
+    if type(prefix) == "string" then
+      local value = noctalia.string.trim(prefix):lower()
+      if value ~= "" then
+        values[#values + 1] = value
+      end
+    end
+  end
+  return values
+end
+
+local function isExcluded(name, prefixes)
+  local lowerName = name:lower()
+  for _, prefix in ipairs(prefixes) do
+    if lowerName:sub(1, #prefix) == prefix then
+      return true
+    end
+  end
+  return false
+end
+
+local function publish(text)
+  local results = {}
+  local query = noctalia.string.trim(text)
+  local prefixes = excludedPrefixes()
+  for _, app in ipairs(apps) do
+    if not isExcluded(app.name, prefixes) then
+      local score = query == "" and 0 or noctalia.fuzzyScore(query, app.name)
+      if score ~= nil then
+        results[#results + 1] = {
+          id = app.appid,
+          title = app.name,
+          subtitle = "Steam · " .. app.appid,
+          icon = app.iconPath,
+          glyph = "brand-steam",
+          score = score,
+        }
+      end
+    end
+  end
+  table.sort(results, function(a, b)
+    if a.score == b.score then
+      return a.title < b.title
+    end
+    return a.score > b.score
+  end)
+  while #results > MAX_RESULTS do
+    results[#results] = nil
+  end
+
+  if #results == 0 and #apps == 0 then
+    results[1] = { id = "", title = scanning and "Loading Steam library…" or "No installed Steam apps found", glyph = "brand-steam" }
+  end
+  launcher.setResults(text, results)
+end
+
+local function refresh()
+  local now = os.time()
+  if scanning or (lastScan and now - lastScan < REFRESH_SECONDS) then
+    return
+  end
+
+  scanning = true
+  steamLibrary.scanAsync(function(found, errors)
+    scanning = false
+    for _, err in ipairs(errors) do
+      noctalia.log("Steam library: " .. err)
+    end
+    if #found > 0 or #errors == 0 or not lastScan then
+      apps, byId = found, {}
+      for _, app in ipairs(apps) do
+        byId[app.appid] = app
+      end
+    end
+    lastScan = os.time()
+    if currentQuery ~= nil then
+      publish(currentQuery)
+    end
+  end)
+end
+
+function onQuery(text)
+  currentQuery = text
+  refresh()
+  publish(text)
+end
+
+function onConfigChanged()
+  if currentQuery ~= nil then
+    publish(currentQuery)
+  end
+end
+
+function onActivate(id)
+  local app = byId[id]
+  if not app or isExcluded(app.name, excludedPrefixes()) then
+    return
+  end
+
+  local command
+  if app.client == "flatpak" then
+    if not noctalia.commandExists("flatpak") then
+      noctalia.notifyError("Steam", "Flatpak is not available")
+      return
+    end
+    command = { "flatpak", "run", "com.valvesoftware.Steam", "-applaunch", app.appid }
+  else
+    if not noctalia.commandExists("steam") then
+      noctalia.notifyError("Steam", "Steam is not available")
+      return
+    end
+    command = { "steam", "-applaunch", app.appid }
+  end
+
+  if not noctalia.runAsync(command) then
+    noctalia.notifyError("Steam", "Could not launch " .. app.name)
+  end
+end

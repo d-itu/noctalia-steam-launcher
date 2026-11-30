@@ -1,0 +1,22 @@
+id = "d-itu/steam"
+name = "Steam Launcher"
+version = "0.1.0"
+plugin_api = 53
+icon = "brand-steam"
+
+[[setting]]
+key = "excluded_name_prefixes"
+type = "string_list"
+label_key = "settings.excluded_name_prefixes.label"
+description_key = "settings.excluded_name_prefixes.description"
+default = [
+  "Proton",
+  "Steam Linux Runtime",
+  "Steamworks Common Redistributables",
+]
+
+[[launcher_provider]]
+id = "steam"
+entry = "launcher.luau"
+prefix = "steam"
+glyph = "brand-steam"

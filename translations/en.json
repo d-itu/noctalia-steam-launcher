@@ -1,0 +1,4 @@
+{
+  "settings.excluded_name_prefixes.label": "Excluded name prefixes",
+  "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive). Leave empty to show all entries."
+}
