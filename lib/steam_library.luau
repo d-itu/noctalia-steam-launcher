@@ -1,4 +1,6 @@
 local keyvalues = require("./keyvalues.luau")
+local appinfo = require("./appinfo.luau")
+local shortcutIcons = require("./shortcut_icons.luau")
 
 local SteamLibrary = {}
 
@@ -59,7 +61,7 @@ function SteamLibrary.scanAsync(done)
   end
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
-  local rootIndex, libraryIndex, fileIndex = 1, 1, 1
+  local rootIndex, libraryIndex, fileIndex, iconIndex = 1, 1, 1, 1
 
   local function addLibrary(path, client, cacheRoot)
     if type(path) == "string" and path:sub(1, 1) == "/" and not seenLibraries[path] then
@@ -87,7 +89,87 @@ function SteamLibrary.scanAsync(done)
     return nil
   end
 
-  local scanRoots, scanLibraries, scanFiles
+  local scanRoots, scanLibraries, scanFiles, scanIcons
+  function scanIcons()
+    local root = roots[iconIndex]
+    if not root then
+      table.sort(apps, function(a, b)
+        if a.name == b.name then
+          return a.appid < b.appid
+        end
+        return a.name < b.name
+      end)
+      done(apps, errors)
+      return
+    end
+    iconIndex = iconIndex + 1
+    local requested = {}
+    local matching = {}
+    for _, app in ipairs(apps) do
+      if app.cacheRoot == root.path then
+        requested[app.appid] = true
+        matching[#matching + 1] = app
+      end
+    end
+    if #matching == 0 then scanIcons(); return end
+
+    local path = root.path .. "/appcache/appinfo.vdf"
+    if not noctalia.fileExists(path) then scanIcons(); return end
+    if not noctalia.readFileAsync(path, function(contents, err)
+      if not contents then
+        errors[#errors + 1] = path .. ": " .. tostring(err)
+        scanIcons()
+        return
+      end
+      local parser, parseError = appinfo.newParser(contents, requested)
+      if not parser then
+        errors[#errors + 1] = path .. ": " .. parseError
+        scanIcons()
+        return
+      end
+      local function advance()
+        local resources, stepError, finished = parser(64)
+        if stepError then
+          errors[#errors + 1] = path .. ": " .. stepError
+          scanIcons()
+          return
+        end
+        if not finished then
+          -- A fresh callback gives the next batch its own CPU budget.
+          if not noctalia.readFileAsync("/dev/null", function(_, scheduleError)
+            if scheduleError then
+              errors[#errors + 1] = path .. ": " .. scheduleError
+              scanIcons()
+            else
+              advance()
+            end
+          end) then
+            errors[#errors + 1] = path .. ": could not queue parser continuation"
+            scanIcons()
+          end
+          return
+        end
+        local index = 1
+        local function nextIcon()
+          local app = matching[index]
+          if not app then scanIcons(); return end
+          index = index + 1
+          local resource = resources[tonumber(app.appid)]
+          if not resource then nextIcon(); return end
+          shortcutIcons.resolve(app.appid, root.path, resource, function(image)
+            if image then app.iconPath = image end
+            nextIcon()
+          end)
+        end
+        nextIcon()
+      end
+      advance()
+    end) then
+      errors[#errors + 1] = path .. ": could not queue read"
+      scanIcons()
+    end
+  end
+
   function scanRoots()
     local root = roots[rootIndex]
     if not root then
@@ -150,13 +232,7 @@ function SteamLibrary.scanAsync(done)
   function scanFiles()
     local file = files[fileIndex]
     if not file then
-      table.sort(apps, function(a, b)
-        if a.name == b.name then
-          return a.appid < b.appid
-        end
-        return a.name < b.name
-      end)
-      done(apps, errors)
+      scanIcons()
       return
     end
     fileIndex = fileIndex + 1
@@ -165,6 +241,7 @@ function SteamLibrary.scanAsync(done)
         local app, parseError = installedApp(contents, file.appid, file.library.path)
         if app then
           app.client = file.library.client
+          app.cacheRoot = file.library.cacheRoot
           app.iconPath = iconPath(file.library.cacheRoot, app.appid)
           apps[#apps + 1] = app
         elseif parseError then
