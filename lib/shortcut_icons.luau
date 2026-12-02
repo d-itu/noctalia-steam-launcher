@@ -73,14 +73,22 @@ local function fromZip(path, destination, done)
   end) then done(nil) end
 end
 
-local function convert(path, format, destination, done)
-  if format == "zip" then
-    fromZip(path, destination, done)
-  else
-    if not noctalia.readFileAsync(path, function(data)
-      done(data and savePng(destination, icoPng(data)) or nil)
-    end) then done(nil) end
-  end
+local function convert(path, destination, done)
+  if not noctalia.readFileAsync(path, function(data, err)
+    if not data then
+      if err == "file too large" then
+        fromZip(path, destination, done)
+      else
+        done(nil)
+      end
+    elseif data:sub(1, 4) == "PK\3\4" then
+      fromZip(path, destination, done)
+    elseif data:sub(1, 4) == "\0\0\1\0" then
+      done(savePng(destination, icoPng(data)))
+    else
+      done(nil)
+    end
+  end) then done(nil) end
 end
 
 function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
@@ -99,7 +107,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
     end
     local archive = directory .. "/" .. file
     local function useArchive()
-      convert(archive, resource.format, output, function(image)
+      convert(archive, output, function(image)
         if not image then
           noctalia.removeFile(archive)
           failedUntil[failureKey] = os.time() + 300
@@ -127,7 +135,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
   end
   local function resolveUncached()
     if noctalia.fileExists(localPath) then
-      convert(localPath, resource.format, output, function(image)
+      convert(localPath, output, function(image)
         if image then done(image) else download() end
       end)
     else

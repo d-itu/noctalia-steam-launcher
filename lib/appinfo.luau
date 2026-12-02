@@ -89,6 +89,9 @@ local function newParser(input, requested)
             end
             if linuxIcon then
               results[appid] = { hash = linuxIcon, format = "zip" }
+              if clientIcon then
+                results[appid].fallback = { hash = clientIcon, format = "ico" }
+              end
             elseif clientIcon then
               results[appid] = { hash = clientIcon, format = "ico" }
             end

@@ -157,8 +157,17 @@ function SteamLibrary.scanAsync(done)
           local resource = resources[tonumber(app.appid)]
           if not resource then nextIcon(); return end
           shortcutIcons.resolve(app.appid, root.path, resource, function(image)
-            if image then app.iconPath = image end
-            nextIcon()
+            if image then
+              app.iconPath = image
+              nextIcon()
+            elseif resource.fallback then
+              shortcutIcons.resolve(app.appid, root.path, resource.fallback, function(fallbackImage)
+                if fallbackImage then app.iconPath = fallbackImage end
+                nextIcon()
+              end)
+            else
+              nextIcon()
+            end
           end)
         end
         nextIcon()
