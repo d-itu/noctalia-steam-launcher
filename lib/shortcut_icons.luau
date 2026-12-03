@@ -23,7 +23,7 @@ local function pngSize(data)
     return nil
   end
   local width, height = be32(data, 17), be32(data, 21)
-  if width and height and width >= 48 and height >= 48 and width <= 4096 and height <= 4096 then
+  if width and height and width >= 32 and height >= 32 and width <= 4096 and height <= 4096 then
     return width * height
   end
 end
@@ -59,7 +59,7 @@ local function fromZip(path, destination, done)
     local best, bestSize
     for name in result.stdout:gmatch("[^\r\n]+") do
       local size = tonumber(name:match("^(%d+)%.png$"))
-      if size and size > 32 and (not bestSize or size > bestSize) then
+      if size and size >= 32 and (not bestSize or size > bestSize) then
         best, bestSize = name, size
       end
     end
