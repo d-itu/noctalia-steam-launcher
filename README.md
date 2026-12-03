@@ -5,6 +5,7 @@ A Noctalia launcher provider for searching and launching installed Steam games.
 ## Requirements
 
 - Steam client (native or Flatpak).
+- `unzip` to use Linux shortcut icon ZIP files.
 
 ## Settings
 
