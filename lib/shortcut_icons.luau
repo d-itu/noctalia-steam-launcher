@@ -126,10 +126,20 @@ local function fromZip(path, done)
   end) then done(nil) end
 end
 
-local function inspect(path, done)
+local function inspect(path, format, done)
   if not noctalia.readFileAsync(path, function(data, err)
     if not data then
-      if err == "file too large" then fromZip(path, done) else done(nil) end
+      if err == "file too large" then
+        if format == "zip" then fromZip(path, done) else done(nil) end
+      else
+        done(nil)
+      end
+    elseif format == "zip" then
+      if data:sub(1, 4) == "PK\3\4" then
+        fromZip(path, done)
+      else
+        done(nil, "unsupported_format")
+      end
     elseif data:sub(1, 4) == "PK\3\4" then
       fromZip(path, done)
     elseif data:sub(1, 4) == "\0\0\1\0" then
@@ -163,7 +173,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
         done(nil)
         return
       end
-      inspect(staging, function(image, reason)
+      inspect(staging, resource.format, function(image, reason)
         noctalia.removeFile(staging)
         if image then
           local result = saveFinal(output, image)
@@ -187,7 +197,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
 
   local function resolveUncached()
     if noctalia.fileExists(localPath) then
-      inspect(localPath, function(image)
+      inspect(localPath, resource.format, function(image, reason)
         if image then
           if image:sub(1, 4) == "\0\0\1\0" then
             done(localPath)
@@ -195,6 +205,8 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
             local result = saveFinal(output, image)
             if result then done(result) else done(nil) end
           end
+        elseif resource.format == "zip" and reason == "unsupported_format" then
+          done(nil)
         else
           download()
         end
@@ -206,7 +218,8 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
 
   if noctalia.fileExists(output) then
     if not noctalia.readFileAsync(output, function(image)
-      if pngSize(image) or icoSize(image) then
+      if (resource.format == "zip" and pngSize(image))
+          or (resource.format ~= "zip" and (pngSize(image) or icoSize(image))) then
         done(output)
       else
         noctalia.removeFile(output)
