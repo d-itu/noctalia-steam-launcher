@@ -53,7 +53,7 @@ local function installedApp(contents, appid, library)
 end
 
 -- Reads one file per completion so no query callback parses an entire Steam library.
-function SteamLibrary.scanAsync(done)
+function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
   local roots = clientRoots()
   local rootPaths = {}
   for _, root in ipairs(roots) do
@@ -93,13 +93,7 @@ function SteamLibrary.scanAsync(done)
   function scanIcons()
     local root = roots[iconIndex]
     if not root then
-      table.sort(apps, function(a, b)
-        if a.name == b.name then
-          return a.appid < b.appid
-        end
-        return a.name < b.name
-      end)
-      done(apps, errors)
+      onFinished(errors)
       return
     end
     iconIndex = iconIndex + 1
@@ -159,10 +153,14 @@ function SteamLibrary.scanAsync(done)
           shortcutIcons.resolve(app.appid, root.path, resource, function(image)
             if image then
               app.iconPath = image
+              onIcon(app)
               nextIcon()
             elseif resource.fallback then
               shortcutIcons.resolve(app.appid, root.path, resource.fallback, function(fallbackImage)
-                if fallbackImage then app.iconPath = fallbackImage end
+                if fallbackImage then
+                  app.iconPath = fallbackImage
+                  onIcon(app)
+                end
                 nextIcon()
               end)
             else
@@ -241,6 +239,13 @@ function SteamLibrary.scanAsync(done)
   function scanFiles()
     local file = files[fileIndex]
     if not file then
+      table.sort(apps, function(a, b)
+        if a.name == b.name then
+          return a.appid < b.appid
+        end
+        return a.name < b.name
+      end)
+      onApps(apps, errors)
       scanIcons()
       return
     end

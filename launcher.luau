@@ -73,20 +73,27 @@ local function refresh()
   end
 
   scanning = true
+  local foundApps
   steamLibrary.scanAsync(function(found, errors)
-    scanning = false
-    for _, err in ipairs(errors) do
-      noctalia.log("Steam library: " .. err)
-    end
+    foundApps = found
     if #found > 0 or #errors == 0 or not lastScan then
       apps, byId = found, {}
       for _, app in ipairs(apps) do
         byId[app.appid] = app
       end
     end
-    lastScan = os.time()
     if currentQuery ~= nil then
       publish(currentQuery)
+    end
+  end, function()
+    if apps == foundApps and currentQuery ~= nil then
+      publish(currentQuery)
+    end
+  end, function(errors)
+    scanning = false
+    lastScan = os.time()
+    for _, err in ipairs(errors) do
+      noctalia.log("Steam library: " .. err)
     end
   end)
 end
