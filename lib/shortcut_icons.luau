@@ -5,7 +5,7 @@ local loaded = false
 
 local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 local MAX_RESOURCE_SIZE = 8 * 1024 * 1024
-local PARSER_VERSION = 1
+local PARSER_VERSION = 2
 
 local function cacheDirectory()
   local directory = noctalia.pluginDataDir()
@@ -58,31 +58,49 @@ local function pngSize(data)
   end
 end
 
-local function icoPng(data)
-  if #data < 6 or data:sub(1, 4) ~= "\0\0\1\0" then return nil end
+local function icoSize(data)
+  if type(data) ~= "string" or #data < 22 or #data > MAX_RESOURCE_SIZE or data:sub(1, 4) ~= "\0\0\1\0" then
+    return nil
+  end
   local count = data:byte(5) + data:byte(6) * 256
-  if count > 256 or 6 + count * 16 > #data then return nil end
-  local best, bestSize
+  if count == 0 or count > 256 or 6 + count * 16 > #data then return nil end
+  local best, bestBpp, bestOffset, bestLength
   for index = 0, count - 1 do
     local entry = 7 + index * 16
+    local width, height = data:byte(entry, entry + 1)
+    local bpp = data:byte(entry + 6) + data:byte(entry + 7) * 256
+    local area = (width == 0 and 256 or width) * (height == 0 and 256 or height)
     local size, offset = u32(data, entry + 8), u32(data, entry + 12)
-    if size and offset and size <= MAX_RESOURCE_SIZE and offset + size <= #data then
-      local image = data:sub(offset + 1, offset + size)
-      local area = pngSize(image)
-      if area and (not bestSize or area > bestSize) then
-        best, bestSize = image, area
-      end
+    if area > (best or 0) or (area == best and bpp > bestBpp) then
+      best, bestBpp, bestOffset, bestLength = area, bpp, offset, size
     end
   end
-  return best
+  if not best or best < 32 * 32 or bestLength < 40 or bestOffset < 6 + count * 16
+      or bestOffset + bestLength > #data then return nil end
+  local image = data:sub(bestOffset + 1, bestOffset + bestLength)
+  if image:sub(1, 8) == PNG_SIGNATURE then
+    if pngSize(image) then return best end
+  else
+    local headerSize = u32(image, 1)
+    local width, height = u32(image, 5), u32(image, 9)
+    local bpp = image:byte(15) + image:byte(16) * 256
+    if headerSize and headerSize >= 40 and headerSize <= #image and width and height
+        and width > 0 and width <= 1024 and height > 0 and height <= 2048 and bpp > 0 then
+      local rows = math.floor(height / 2)
+      local stride = math.floor((width * bpp + 31) / 32) * 4
+      if rows >= 32 and headerSize + stride * rows <= #image then return best end
+    end
+  end
 end
 
-local function savePng(path, image)
-  if not pngSize(image) then return nil end
-  if noctalia.writeFile(path, image) then return path end
+local function saveFinal(output, image)
+  local staging = output .. "-ready"
+  if not noctalia.writeFile(staging, image) then return nil end
+  if noctalia.renameFile(staging, output) then return output end
+  noctalia.removeFile(staging)
 end
 
-local function fromZip(path, destination, done)
+local function fromZip(path, done)
   if not noctalia.commandExists("unzip") then done(nil); return end
   if not noctalia.runAsync({ "unzip", "-Z", "-1", path }, function(result)
     if result.exitCode ~= 0 or result.stdoutTruncated then done(nil); return end
@@ -96,10 +114,10 @@ local function fromZip(path, destination, done)
     if not best then done(nil, "no_supported_png"); return end
     if not noctalia.runAsync({ "unzip", "-p", path, best }, function(extracted)
       if extracted.exitCode == 0 and not extracted.stdoutTruncated then
-        if not pngSize(extracted.stdout) then
-          done(nil, "no_supported_png")
+        if pngSize(extracted.stdout) then
+          done(extracted.stdout)
         else
-          done(savePng(destination, extracted.stdout))
+          done(nil, "no_supported_png")
         end
       else
         done(nil)
@@ -108,23 +126,14 @@ local function fromZip(path, destination, done)
   end) then done(nil) end
 end
 
-local function convert(path, destination, done)
+local function inspect(path, done)
   if not noctalia.readFileAsync(path, function(data, err)
     if not data then
-      if err == "file too large" then
-        fromZip(path, destination, done)
-      else
-        done(nil)
-      end
+      if err == "file too large" then fromZip(path, done) else done(nil) end
     elseif data:sub(1, 4) == "PK\3\4" then
-      fromZip(path, destination, done)
+      fromZip(path, done)
     elseif data:sub(1, 4) == "\0\0\1\0" then
-      local image = icoPng(data)
-      if image then
-        done(savePng(destination, image))
-      else
-        done(nil, "no_supported_png")
-      end
+      if icoSize(data) then done(data) else done(nil, "invalid_ico") end
     else
       done(nil, "unsupported_format")
     end
@@ -133,66 +142,71 @@ end
 
 function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
   local directory = cacheDirectory()
-  if not directory then done(nil); return end
-  if not noctalia.mkdirAll(directory) then done(nil); return end
-  local output = directory .. "/" .. appid .. "-" .. resource.hash .. ".png"
+  if not directory or not noctalia.mkdirAll(directory) then done(nil); return end
+  local output = directory .. "/" .. appid .. "-" .. resource.hash .. "-" .. resource.format
   local file = resource.hash .. "." .. resource.format
   local failureKey = appid .. ":" .. file
   local localPath = cacheRoot .. "/steam/games/" .. file
+
   local function download()
-    if (failedUntil[failureKey] and os.time() < failedUntil[failureKey]) then
+    if unusable[failureKey] or (failedUntil[failureKey] and os.time() < failedUntil[failureKey]) then
       done(nil)
       return
     end
-    local archive = directory .. "/" .. file
-    local function useArchive(cached)
-      convert(archive, output, function(image, reason)
+    local staging = output .. "-source"
+    local url = "https://media.steampowered.com/steamcommunity/public/images/apps/" .. appid .. "/" .. file
+    if not noctalia.download(url, staging, function(ok)
+      local info = ok and noctalia.fileInfo(staging)
+      if not info or info.isDir or info.size > MAX_RESOURCE_SIZE then
+        noctalia.removeFile(staging)
+        failedUntil[failureKey] = os.time() + 300
+        done(nil)
+        return
+      end
+      inspect(staging, function(image, reason)
+        noctalia.removeFile(staging)
         if image then
-          failedUntil[failureKey] = nil
-          done(image)
-        elseif reason then
-          noctalia.removeFile(archive)
-          if cached then
-            download()
-          else
-            markUnusable(directory, failureKey, reason)
-            done(nil)
-          end
+          local result = saveFinal(output, image)
+          if result then failedUntil[failureKey] = nil end
+          done(result)
         else
-          failedUntil[failureKey] = os.time() + 300
+          if reason then
+            markUnusable(directory, failureKey, reason)
+          else
+            failedUntil[failureKey] = os.time() + 300
+          end
           done(nil)
         end
       end)
-    end
-    if noctalia.fileExists(archive) then useArchive(true); return end
-    local url = "https://media.steampowered.com/steamcommunity/public/images/apps/" .. appid .. "/" .. file
-    if not noctalia.download(url, archive, function(ok)
-      local info = ok and noctalia.fileInfo(archive)
-      if info and not info.isDir and info.size <= MAX_RESOURCE_SIZE then
-        useArchive(false)
-      else
-        noctalia.removeFile(archive)
-        failedUntil[failureKey] = os.time() + 300
-        done(nil)
-      end
     end) then
+      noctalia.removeFile(staging)
       failedUntil[failureKey] = os.time() + 300
       done(nil)
     end
   end
+
   local function resolveUncached()
-    if unusable[failureKey] then done(nil); return end
     if noctalia.fileExists(localPath) then
-      convert(localPath, output, function(image)
-        if image then done(image) else download() end
+      inspect(localPath, function(image)
+        if image then
+          if image:sub(1, 4) == "\0\0\1\0" then
+            done(localPath)
+          else
+            local result = saveFinal(output, image)
+            if result then done(result) else done(nil) end
+          end
+        else
+          download()
+        end
       end)
     else
       download()
     end
   end
+
   if noctalia.fileExists(output) then
     if not noctalia.readFileAsync(output, function(image)
-      if pngSize(image) then
+      if pngSize(image) or icoSize(image) then
         done(output)
       else
         noctalia.removeFile(output)
