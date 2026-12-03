@@ -246,7 +246,11 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
         return a.name < b.name
       end)
       onApps(apps, errors)
-      scanIcons()
+      if #apps == 0 then
+        scanIcons()
+      else
+        shortcutIcons.prepare(scanIcons)
+      end
       return
     end
     fileIndex = fileIndex + 1

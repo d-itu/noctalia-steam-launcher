@@ -1,8 +1,38 @@
 local ShortcutIcons = {}
 local failedUntil = {}
+local unusable = {}
+local loaded = false
 
 local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 local MAX_RESOURCE_SIZE = 8 * 1024 * 1024
+local PARSER_VERSION = 1
+
+local function cacheDirectory()
+  local directory = noctalia.pluginDataDir()
+  if directory then return directory .. "/shortcut-icons" end
+end
+
+function ShortcutIcons.prepare(done)
+  if loaded then done(); return end
+  local directory = cacheDirectory()
+  if not directory or not noctalia.mkdirAll(directory) then done(); return end
+  if not noctalia.readFileAsync(directory .. "/unusable.json", function(contents)
+    if contents then
+      local data = noctalia.json.decode(contents)
+      if type(data) == "table" and data.parserVersion == PARSER_VERSION and type(data.unusable) == "table" then
+        unusable = data.unusable
+      end
+    end
+    loaded = true
+    done()
+  end) then done() end
+end
+
+local function markUnusable(directory, key, reason)
+  unusable[key] = reason
+  local contents = noctalia.json.encode({ parserVersion = PARSER_VERSION, unusable = unusable })
+  if contents then noctalia.writeFile(directory .. "/unusable.json", contents) end
+end
 
 local function u32(data, offset)
   local a, b, c, d = data:byte(offset, offset + 3)
@@ -63,9 +93,14 @@ local function fromZip(path, destination, done)
         best, bestSize = name, size
       end
     end
-    if not best or not noctalia.runAsync({ "unzip", "-p", path, best }, function(extracted)
+    if not best then done(nil, "no_supported_png"); return end
+    if not noctalia.runAsync({ "unzip", "-p", path, best }, function(extracted)
       if extracted.exitCode == 0 and not extracted.stdoutTruncated then
-        done(savePng(destination, extracted.stdout))
+        if not pngSize(extracted.stdout) then
+          done(nil, "no_supported_png")
+        else
+          done(savePng(destination, extracted.stdout))
+        end
       else
         done(nil)
       end
@@ -84,45 +119,57 @@ local function convert(path, destination, done)
     elseif data:sub(1, 4) == "PK\3\4" then
       fromZip(path, destination, done)
     elseif data:sub(1, 4) == "\0\0\1\0" then
-      done(savePng(destination, icoPng(data)))
+      local image = icoPng(data)
+      if image then
+        done(savePng(destination, image))
+      else
+        done(nil, "no_supported_png")
+      end
     else
-      done(nil)
+      done(nil, "unsupported_format")
     end
   end) then done(nil) end
 end
 
 function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
-  local directory = noctalia.pluginDataDir()
+  local directory = cacheDirectory()
   if not directory then done(nil); return end
-  directory = directory .. "/shortcut-icons"
   if not noctalia.mkdirAll(directory) then done(nil); return end
   local output = directory .. "/" .. appid .. "-" .. resource.hash .. ".png"
   local file = resource.hash .. "." .. resource.format
+  local failureKey = appid .. ":" .. file
   local localPath = cacheRoot .. "/steam/games/" .. file
   local function download()
-    local failureKey = appid .. ":" .. file
     if (failedUntil[failureKey] and os.time() < failedUntil[failureKey]) then
       done(nil)
       return
     end
     local archive = directory .. "/" .. file
-    local function useArchive()
-      convert(archive, output, function(image)
-        if not image then
-          noctalia.removeFile(archive)
-          failedUntil[failureKey] = os.time() + 300
-        else
+    local function useArchive(cached)
+      convert(archive, output, function(image, reason)
+        if image then
           failedUntil[failureKey] = nil
+          done(image)
+        elseif reason then
+          noctalia.removeFile(archive)
+          if cached then
+            download()
+          else
+            markUnusable(directory, failureKey, reason)
+            done(nil)
+          end
+        else
+          failedUntil[failureKey] = os.time() + 300
+          done(nil)
         end
-        done(image)
       end)
     end
-    if noctalia.fileExists(archive) then useArchive(); return end
+    if noctalia.fileExists(archive) then useArchive(true); return end
     local url = "https://media.steampowered.com/steamcommunity/public/images/apps/" .. appid .. "/" .. file
     if not noctalia.download(url, archive, function(ok)
       local info = ok and noctalia.fileInfo(archive)
       if info and not info.isDir and info.size <= MAX_RESOURCE_SIZE then
-        useArchive()
+        useArchive(false)
       else
         noctalia.removeFile(archive)
         failedUntil[failureKey] = os.time() + 300
@@ -134,6 +181,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
     end
   end
   local function resolveUncached()
+    if unusable[failureKey] then done(nil); return end
     if noctalia.fileExists(localPath) then
       convert(localPath, output, function(image)
         if image then done(image) else download() end
