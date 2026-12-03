@@ -4,8 +4,14 @@ A Noctalia launcher provider for searching and launching installed Steam games.
 
 ## Requirements
 
-- Steam client (native or Flatpak).
-- `unzip` to use Linux shortcut icon ZIP files.
+- Noctalia with plugin API 53 or newer.
+- A native Steam client, or Flatpak Steam with the `flatpak` command available
+  to launch games.
+- `unzip` to extract Linux shortcut icon ZIP files.
+- `ln` and `readlink` to publish generated icons in the user hicolor icon theme
+  when that setting is enabled.
+- ImageMagick's `magick` command to convert BMP/DIB layers from ICO files into
+  hicolor PNG icons.
 
 ## Settings
 
