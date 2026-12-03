@@ -1,6 +1,7 @@
 local keyvalues = require("./keyvalues.luau")
 local appinfo = require("./appinfo.luau")
 local shortcutIcons = require("./shortcut_icons.luau")
+local iconTheme = require("./icon_theme.luau")
 
 local SteamLibrary = {}
 
@@ -62,6 +63,7 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
   local rootIndex, libraryIndex, fileIndex, iconIndex = 1, 1, 1, 1
+  local publishedIcons = {}
 
   local function addLibrary(path, client, cacheRoot)
     if type(path) == "string" and path:sub(1, 1) == "/" and not seenLibraries[path] then
@@ -93,6 +95,7 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
   function scanIcons()
     local root = roots[iconIndex]
     if not root then
+      if #errors == 0 then iconTheme.cleanup(apps, publishedIcons) end
       onFinished(errors)
       return
     end
@@ -154,12 +157,16 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
             if image then
               app.iconPath = image
               onIcon(app)
+              publishedIcons[app.appid] = resource.hash .. "-" .. resource.format
+              iconTheme.publish(app.appid, resource, image)
               nextIcon()
             elseif resource.fallback then
               shortcutIcons.resolve(app.appid, root.path, resource.fallback, function(fallbackImage)
                 if fallbackImage then
                   app.iconPath = fallbackImage
                   onIcon(app)
+                  publishedIcons[app.appid] = resource.fallback.hash .. "-" .. resource.fallback.format
+                  iconTheme.publish(app.appid, resource.fallback, fallbackImage)
                 end
                 nextIcon()
               end)
