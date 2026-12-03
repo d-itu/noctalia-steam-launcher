@@ -5,6 +5,10 @@ local working = false
 local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 local MAX_IMAGE_SIZE = 8 * 1024 * 1024
 
+local function enabled()
+  return noctalia.getConfig("publish_hicolor_icons") ~= false
+end
+
 local function u32(data, at)
   local a, b, c, d = data:byte(at, at + 3)
   if d then return a + b * 256 + c * 65536 + d * 16777216 end
@@ -91,6 +95,7 @@ local function savePng(path, data, size)
 end
 
 local function linkIcon(appid, size, source, directoryRoot, done)
+  if not enabled() then done(); return end
   local directory = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps"
   if not noctalia.mkdirAll(directory) then done(); return end
   local link = directory .. "/steam_icon_" .. appid .. ".png"
@@ -114,6 +119,7 @@ end
 
 local function publish(task, done)
   local appid, resource, path = task.appid, task.resource, task.path
+  if not enabled() then done(); return end
   local directory = noctalia.pluginDataDir()
   if not directory or not appid:match("^%d+$") or not resource.hash:match("^[0-9a-fA-F]+$") then done(); return end
   directory = directory .. "/theme-icons"
@@ -129,6 +135,7 @@ local function publish(task, done)
     end
     local index = 1
     local function nextFrame()
+      if not enabled() then done(); return end
       local frame = frames[index]
       if not frame then done(); return end
       index = index + 1
@@ -211,6 +218,7 @@ local function advance()
 end
 
 function IconTheme.publish(appid, resource, path)
+  if not enabled() then return end
   pending[#pending + 1] = { appid = appid, resource = resource, path = path }
   if not working then working = true; advance() end
 end

@@ -7,6 +7,8 @@ local byId = {}
 local lastScan = nil
 local scanning = false
 local currentQuery = nil
+local publishHicolorIcons = noctalia.getConfig("publish_hicolor_icons") ~= false
+local rescanAfterCurrent = false
 
 local function excludedPrefixes()
   local values = {}
@@ -95,6 +97,11 @@ local function refresh()
     for _, err in ipairs(errors) do
       noctalia.log("Steam library: " .. err)
     end
+    if rescanAfterCurrent then
+      rescanAfterCurrent = false
+      lastScan = nil
+      refresh()
+    end
   end)
 end
 
@@ -105,6 +112,17 @@ function onQuery(text)
 end
 
 function onConfigChanged()
+  local enabled = noctalia.getConfig("publish_hicolor_icons") ~= false
+  if not enabled then rescanAfterCurrent = false end
+  if enabled and not publishHicolorIcons then
+    if scanning then
+      rescanAfterCurrent = true
+    else
+      lastScan = nil
+      refresh()
+    end
+  end
+  publishHicolorIcons = enabled
   if currentQuery ~= nil then
     publish(currentQuery)
   end

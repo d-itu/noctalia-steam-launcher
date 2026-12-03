@@ -1,4 +1,6 @@
 {
   "settings.excluded_name_prefixes.label": "Excluded name prefixes",
-  "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive). Leave empty to show all entries."
+  "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive). Leave empty to show all entries.",
+  "settings.publish_hicolor_icons.label": "Publish Steam icons to hicolor",
+  "settings.publish_hicolor_icons.description": "Create links to generated icons in the user hicolor theme for Steam desktop entries."
 }

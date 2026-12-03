@@ -15,6 +15,13 @@ default = [
   "Steamworks Common Redistributables",
 ]
 
+[[setting]]
+key = "publish_hicolor_icons"
+type = "bool"
+label_key = "settings.publish_hicolor_icons.label"
+description_key = "settings.publish_hicolor_icons.description"
+default = true
+
 [[launcher_provider]]
 id = "steam"
 entry = "launcher.luau"
