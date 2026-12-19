@@ -1,202 +1,245 @@
 local AppInfo = {}
 
 local MAX_DEPTH = 64
-
-local function uint32(input, position, limit)
-  if position + 3 > limit then
-    error("truncated uint32 at offset " .. position)
-  end
-  local a, b, c, d = input:byte(position, position + 3)
-  return a + b * 256 + c * 65536 + d * 16777216
-end
-
-local function cstring(input, position, limit)
-  local last = input:find("\0", position, true)
-  if not last or last > limit then
-    error("unterminated string at offset " .. position)
-  end
-  return input:sub(position, last - 1), last + 1
-end
+local FILE_LIMIT = 4 * 1024 * 1024
+local BLOCK_SIZE = 1024 * 1024
+local MAX_STRING = 1024 * 1024
 
 local function validHash(value)
-  return type(value) == "string" and #value == 40 and value:match("^[0-9a-fA-F]+$") ~= nil
+  return #value == 40 and value:match("^[0-9a-fA-F]+$") ~= nil
 end
 
-local function newParser(input, requested)
-  if type(input) ~= "string" or type(requested) ~= "table" then
-    error("expected binary contents and a set of AppIDs")
-  end
-  local length = #input
-  if length < 16 or input:sub(2, 4) ~= "DV\7" then
-    error("invalid appinfo header")
-  end
-  local version = input:byte(1)
-  if version ~= 41 then
-    error("unsupported appinfo version " .. version)
+-- Positions are one-based. Only the current block is retained for large files.
+local function parse(length, requested, checkpoint)
+  local block, start = "", 1
+  local function locate(position)
+    if position < start or position >= start + #block then
+      local index = math.floor((position - 1) / BLOCK_SIZE)
+      block = coroutine.yield(index)
+      start = index * BLOCK_SIZE + 1
+    end
+    return position - start + 1
   end
 
-  local tableOffset = uint32(input, 9, length) + 1
-  if uint32(input, 13, length) ~= 0 or tableOffset < 17 or tableOffset > length - 3 then
+  local function uint32(position, limit)
+    if position + 3 > limit then
+      error("truncated uint32 at offset " .. position)
+    end
+    local at = locate(position)
+    local a, b, c, d = block:byte(at, at + 3)
+    if not d then
+      local prefix = block:sub(at)
+      local nextAt = locate(position + #prefix)
+      a, b, c, d = (prefix .. block:sub(nextAt, nextAt + 3 - #prefix)):byte(1, 4)
+    end
+    return a + b * 256 + c * 65536 + d * 16777216
+  end
+
+  local function cstring(position, limit)
+    local prefix = ""
+    while position <= limit do
+      local at = locate(position)
+      local last = block:find("\0", at, true)
+      local size = (last or (#block + 1)) - at
+      if #prefix + size > MAX_STRING then
+        error("appinfo string too long")
+      end
+      if position + size > limit then
+        break
+      end
+      prefix = prefix .. block:sub(at, at + size - 1)
+      position = position + size
+      if last then
+        return prefix, position + 1
+      end
+    end
+    error("unterminated string at offset " .. position)
+  end
+
+  if length < 16 or uint32(1, length) ~= 0x07564429 then
+    error("invalid or unsupported appinfo header")
+  end
+  local tableOffset = uint32(9, length) + 1
+  if uint32(13, length) ~= 0 or tableOffset < 17 or tableOffset > length - 3 then
     error("invalid string table offset")
   end
-  local count = uint32(input, tableOffset, length)
+  local count = uint32(tableOffset, length)
   if count > length - tableOffset - 3 then
     error("invalid string table size")
   end
   local strings = {}
   local tablePosition = tableOffset + 4
   for index = 0, count - 1 do
-    strings[index], tablePosition = cstring(input, tablePosition, length)
+    checkpoint()
+    local key
+    key, tablePosition = cstring(tablePosition, length)
+    if key == "common" or key == "type" or key == "linuxclienticon" or key == "clienticon" then
+      strings[index] = key
+    end
   end
 
-  local position = 17
-  local cursor, recordEnd, appid, stack, appType, linuxIcon, clientIcon
-  local results = {}
-
-  local function step(limit)
-    for _ = 1, limit do
-      if not cursor then
-        if position + 3 >= tableOffset then
-          error("missing appinfo record terminator")
+  local function record(cursor, limit)
+    local stack = {}
+    local appType, linuxIcon, clientIcon
+    while cursor <= limit do
+      checkpoint()
+      local at = locate(cursor)
+      local kind = block:byte(at)
+      cursor = cursor + 1
+      if kind == 8 or kind == 11 then
+        if #stack == 0 then
+          if cursor ~= limit + 1 then
+            error("unexpected trailing data")
+          end
+          local icon
+          if clientIcon then
+            icon = { hash = clientIcon, format = "ico" }
+          end
+          if linuxIcon then
+            icon = { hash = linuxIcon, format = "zip", fallback = icon }
+          end
+          return { appType = appType, icon = icon }
         end
-        appid = uint32(input, position, tableOffset - 1)
-        position = position + 4
-        if appid == 0 then
-          return results, true
-        end
-        local size = uint32(input, position, tableOffset - 1)
-        recordEnd = position + 4 + size
-        if size < 60 or recordEnd > tableOffset then
-          error("invalid record size for AppID " .. appid)
-        end
-        if requested[appid] or requested[tostring(appid)] then
-          cursor = position + 64
-          stack, appType, linuxIcon, clientIcon = {}, nil, nil, nil
-        end
-        position = recordEnd
+        stack[#stack] = nil
       else
-        if cursor >= recordEnd then
-          error("unterminated object for AppID " .. appid)
+        local index = uint32(cursor, limit)
+        cursor = cursor + 4
+        if index >= count then
+          error("invalid key index")
         end
-        local kind = input:byte(cursor)
-        cursor = cursor + 1
-        if kind == 8 or kind == 11 then
-          if #stack > 0 then
-            stack[#stack] = nil
-          else
-            if cursor ~= recordEnd then
-              error("unexpected trailing data for AppID " .. appid)
-            end
-            local icon
-            if linuxIcon then
-              icon = { hash = linuxIcon, format = "zip" }
-              if clientIcon then
-                icon.fallback = { hash = clientIcon, format = "ico" }
-              end
-            elseif clientIcon then
-              icon = { hash = clientIcon, format = "ico" }
-            end
-            if appType or icon then
-              results[appid] = { appType = appType, icon = icon }
-            end
-            cursor = nil
+        local key = strings[index]
+        if kind == 0 then
+          if #stack >= MAX_DEPTH then
+            error("appinfo nesting limit exceeded")
           end
-        else
-          local keyIndex = uint32(input, cursor, recordEnd - 1)
+          stack[#stack + 1] = #stack == 1 and key == "common"
+        elseif kind == 1 then
+          local value
+          value, cursor = cstring(cursor, limit)
+          if stack[#stack] then
+            if key == "type" and value ~= "" then
+              appType = value
+            elseif key == "linuxclienticon" and validHash(value) then
+              linuxIcon = value:lower()
+            elseif key == "clienticon" and validHash(value) then
+              clientIcon = value:lower()
+            end
+          end
+        elseif kind == 2 or kind == 3 or kind == 4 or kind == 6 then
           cursor = cursor + 4
-          local key = strings[keyIndex]
-          if not key then
-            error("invalid key index for AppID " .. appid)
-          end
-          if kind == 0 then
-            if #stack >= MAX_DEPTH then
-              error("appinfo nesting limit exceeded for AppID " .. appid)
-            end
-            stack[#stack + 1] = #stack == 1 and key == "common"
-          elseif kind == 1 then
-            local value
-            value, cursor = cstring(input, cursor, recordEnd - 1)
-            if stack[#stack] then
-              if key == "type" and value ~= "" then
-                appType = value
-              elseif key == "linuxclienticon" and validHash(value) then
-                linuxIcon = value:lower()
-              elseif key == "clienticon" and validHash(value) then
-                clientIcon = value:lower()
-              end
-            end
-          else
-            local bytes
-            if kind == 2 or kind == 3 or kind == 4 or kind == 6 then
-              bytes = 4
-            elseif kind == 7 or kind == 10 then
-              bytes = 8
-            elseif kind == 5 then
-              bytes = uint32(input, cursor, recordEnd - 1) * 2 + 4
-            elseif kind == 9 then
-              bytes = uint32(input, cursor, recordEnd - 1) + 4
-            else
-              error("unsupported value type " .. kind .. " for AppID " .. appid)
-            end
-            if cursor + bytes > recordEnd then
-              error("truncated value for AppID " .. appid)
-            end
-            cursor = cursor + bytes
-          end
+        elseif kind == 7 or kind == 10 then
+          cursor = cursor + 8
+        elseif kind == 5 or kind == 9 then
+          cursor = cursor + 4 + uint32(cursor, limit) * (kind == 5 and 2 or 1)
+        else
+          error("unsupported value type " .. kind)
         end
       end
     end
-    return nil, false
+    error("truncated or unterminated record")
   end
-  return step
+
+  local results = {}
+  local position = 17
+  while position < tableOffset do
+    checkpoint()
+    local appid = uint32(position, tableOffset - 1)
+    if appid == 0 then
+      return results
+    end
+    local size = uint32(position + 4, tableOffset - 1)
+    local nextPosition = position + 8 + size
+    if size < 60 or nextPosition > tableOffset then
+      error("invalid record size for AppID " .. appid)
+    end
+    if requested[appid] then
+      results[appid] = record(position + 68, nextPosition - 1)
+    end
+    position = nextPosition
+  end
+  error("missing appinfo record terminator")
 end
 
--- Each step resumes at the last record or KeyValues field.
-function AppInfo.newParser(input, requested)
-  local ok, parser = pcall(newParser, input, requested)
-  if not ok then
-    return nil, parser
+function AppInfo.readAsync(path, requested, done)
+  local info, err = noctalia.fileInfo(path)
+  if not info then
+    done(nil, err)
+    return
   end
-  return function(limit)
-    local success, result, finished = pcall(parser, limit or 128)
-    if success then
-      return result, nil, finished
+  local large = info.size > FILE_LIMIT
+  if large and not noctalia.commandExists("dd") then
+    done(nil, "dd is required for appinfo files over 4 MiB")
+    return
+  end
+  local deadline, steps = 0, 0
+  local function checkpoint()
+    steps = steps + 1
+    if steps % 512 == 0 and os.clock() >= deadline then
+      coroutine.yield()
     end
-    return nil, result, true
   end
-end
-
--- requested is a set keyed by numeric or string AppID; absent icons are omitted.
-function AppInfo.iconResources(input, requested)
-  local parser, err = AppInfo.newParser(input, requested)
-  if not parser then
-    return nil, err
-  end
-  while true do
-    local result, parseError, finished = parser(128)
-    if parseError then
-      return nil, parseError
+  local parser = coroutine.create(function()
+    return parse(info.size, requested, checkpoint)
+  end)
+  local function advance(data)
+    deadline = os.clock() + 0.006
+    local ok, request = coroutine.resume(parser, data)
+    if not ok then
+      done(nil, tostring(request))
+      return
     end
-    if finished then
-      local resources = {}
-      for appid, metadata in pairs(result) do
-        resources[appid] = metadata.icon
+    if coroutine.status(parser) == "dead" then
+      local after = noctalia.fileInfo(path)
+      if not after or after.size ~= info.size or math.abs(after.mtime - info.mtime) > 0.0001 then
+        done(nil, "appinfo changed during scan")
+      else
+        done(request)
       end
-      return resources
+      return
+    end
+    if request == nil then
+      -- API 53 has no defer primitive. Yield only when approaching the callback budget.
+      if
+        not noctalia.readFileAsync("/dev/null", function(_, reason)
+          if reason then
+            done(nil, reason)
+          else
+            advance()
+          end
+        end)
+      then
+        done(nil, "could not queue parser continuation")
+      end
+    elseif not large then
+      if
+        not noctalia.readFileAsync(path, function(contents, reason)
+          if not contents or #contents ~= info.size then
+            done(nil, reason or "appinfo size changed")
+          else
+            advance(contents)
+          end
+        end)
+      then
+        done(nil, "could not queue read")
+      end
+    else
+      -- runAsync captures at most 1 MiB of binary stdout per command.
+      local command = { "dd", "if=" .. path, "bs=" .. BLOCK_SIZE, "skip=" .. request, "count=1" }
+      if
+        not noctalia.runAsync(command, function(result)
+          local expected = math.min(BLOCK_SIZE, info.size - request * BLOCK_SIZE)
+          if result.exitCode ~= 0 or result.stdoutTruncated or #result.stdout ~= expected then
+            done(nil, "could not read appinfo block " .. request)
+          else
+            advance(result.stdout)
+          end
+        end)
+      then
+        done(nil, "could not queue block read")
+      end
     end
   end
-end
-
-function AppInfo.iconHashes(input, requested)
-  local resources, err = AppInfo.iconResources(input, requested)
-  if not resources then
-    return nil, err
-  end
-  local hashes = {}
-  for appid, resource in pairs(resources) do
-    hashes[appid] = resource.hash
-  end
-  return hashes
+  advance()
 end
 
 return AppInfo

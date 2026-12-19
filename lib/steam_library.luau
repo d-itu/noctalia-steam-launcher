@@ -169,7 +169,7 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
     local matching = {}
     for _, app in ipairs(apps) do
       if app.cacheRoot == root.path then
-        requested[app.appid] = true
+        requested[tonumber(app.appid)] = true
         matching[#matching + 1] = app
       end
     end
@@ -183,58 +183,20 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
       scanMetadata()
       return
     end
-    if
-      not noctalia.readFileAsync(path, function(contents, err)
-        if not contents then
-          errors[#errors + 1] = path .. ": " .. tostring(err)
-          scanMetadata()
-          return
-        end
-        local parser, parseError = appinfo.newParser(contents, requested)
-        if not parser then
-          errors[#errors + 1] = path .. ": " .. parseError
-          scanMetadata()
-          return
-        end
-        local function advance()
-          local metadata, stepError, finished = parser(64)
-          if stepError then
-            errors[#errors + 1] = path .. ": " .. stepError
-            scanMetadata()
-            return
+    appinfo.readAsync(path, requested, function(metadata, err)
+      if not metadata then
+        errors[#errors + 1] = path .. ": " .. tostring(err)
+      else
+        for _, app in ipairs(matching) do
+          local entry = metadata[tonumber(app.appid)]
+          if entry then
+            app.appType = entry.appType
+            iconResources[app.appid] = entry.icon
           end
-          if not finished then
-            -- A fresh callback gives the next batch its own CPU budget.
-            if
-              not noctalia.readFileAsync("/dev/null", function(_, scheduleError)
-                if scheduleError then
-                  errors[#errors + 1] = path .. ": " .. scheduleError
-                  scanMetadata()
-                else
-                  advance()
-                end
-              end)
-            then
-              errors[#errors + 1] = path .. ": could not queue parser continuation"
-              scanMetadata()
-            end
-            return
-          end
-          for _, app in ipairs(matching) do
-            local entry = metadata[tonumber(app.appid)]
-            if entry then
-              app.appType = entry.appType
-              iconResources[app.appid] = entry.icon
-            end
-          end
-          scanMetadata()
         end
-        advance()
-      end)
-    then
-      errors[#errors + 1] = path .. ": could not queue read"
+      end
       scanMetadata()
-    end
+    end)
   end
 
   function scanRoots()
