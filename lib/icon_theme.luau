@@ -99,17 +99,6 @@ local function linkIcon(appid, size, source, directoryRoot, done)
   local directory = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps"
   if not noctalia.mkdirAll(directory) then done(); return end
   local link = directory .. "/steam_app_" .. appid .. ".png"
-  local legacyLink = directory .. "/steam_icon_" .. appid .. ".png"
-  local function removeLegacy()
-    if not noctalia.runAsync({ "readlink", "--", legacyLink }, function(result)
-      if result.exitCode == 0 then
-        local previous = result.stdout:gsub("\n$", "")
-        local ownedPrefix = directoryRoot .. "/theme-" .. appid .. "-"
-        if previous:sub(1, #ownedPrefix) == ownedPrefix then noctalia.removeFile(legacyLink) end
-      end
-      done()
-    end) then done() end
-  end
   if not noctalia.runAsync({ "readlink", "--", link }, function(result)
     if result.exitCode == 0 then
       local previous = result.stdout:gsub("\n$", "")
@@ -118,11 +107,11 @@ local function linkIcon(appid, size, source, directoryRoot, done)
         done()
         return
       end
-      if previous == source then removeLegacy(); return end
-      if not noctalia.runAsync({ "ln", "-sfnT", "--", source, link }, function() removeLegacy() end) then done() end
+      if previous == source then done(); return end
+      if not noctalia.runAsync({ "ln", "-sfnT", "--", source, link }, function() done() end) then done() end
     elseif noctalia.fileExists(link) then
       done()
-    elseif not noctalia.runAsync({ "ln", "-s", "--", source, link }, function() removeLegacy() end) then
+    elseif not noctalia.runAsync({ "ln", "-s", "--", source, link }, function() done() end) then
       done()
     end
   end) then done() end
@@ -207,25 +196,13 @@ local function cleanup(installed, current, done)
     end
     local source = directory .. "/" .. name
     local link = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps/steam_app_" .. appid .. ".png"
-    local legacyLink = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps/steam_icon_" .. appid .. ".png"
-    local function removeLinks()
-      local function removeLegacy()
-        if not noctalia.runAsync({ "readlink", "--", legacyLink }, function(result)
-          if result.exitCode == 0 and result.stdout:gsub("\n$", ""):sub(1, #directory .. "/theme-" .. appid .. "-") == directory .. "/theme-" .. appid .. "-" then
-            noctalia.removeFile(legacyLink)
-          end
-          noctalia.removeFile(source)
-          nextFile()
-        end) then nextFile() end
-      end
-      if not noctalia.runAsync({ "readlink", "--", link }, function(result)
-        local pointsHere = result.exitCode == 0 and result.stdout:gsub("\n$", "") == source
-        if pointsHere and installed[appid] then nextFile(); return end
-        if pointsHere then noctalia.removeFile(link) end
-        removeLegacy()
-      end) then nextFile() end
-    end
-    removeLinks()
+    if not noctalia.runAsync({ "readlink", "--", link }, function(result)
+      local pointsHere = result.exitCode == 0 and result.stdout:gsub("\n$", "") == source
+      if pointsHere and installed[appid] then nextFile(); return end
+      if pointsHere then noctalia.removeFile(link) end
+      noctalia.removeFile(source)
+      nextFile()
+    end) then nextFile() end
   end
   nextFile()
 end
