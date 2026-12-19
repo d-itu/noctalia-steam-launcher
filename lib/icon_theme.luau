@@ -319,35 +319,27 @@ local function cleanup(installed, current, done)
   end
   local index = 1
   local function nextFile()
-    local name = names[index]
-    if not name then
-      done()
-      return
-    end
-    index = index + 1
-    local appid, hash, format, size = name:match("^theme%-(%d+)%-(%x+)%-([a-z]+)%-(%d+)$")
-    if not appid or (installed[appid] and (not current[appid] or current[appid] == hash .. "-" .. format)) then
-      nextFile()
-      return
-    end
-    local source = directory .. "/" .. name
-    local link = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps/steam_app_" .. appid .. ".png"
-    if
-      not noctalia.runAsync({ "readlink", "--", link }, function(result)
-        local pointsHere = result.exitCode == 0 and result.stdout:gsub("\n$", "") == source
-        if pointsHere and installed[appid] then
-          nextFile()
+    while names[index] do
+      local name = names[index]
+      index = index + 1
+      local appid, hash, format, size = name:match("^theme%-(%d+)%-(%x+)%-([a-z]+)%-(%d+)$")
+      if appid and (not installed[appid] or (current[appid] and current[appid] ~= hash .. "-" .. format)) then
+        local source = directory .. "/" .. name
+        local link = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps/steam_app_" .. appid .. ".png"
+        if
+          noctalia.runAsync({ "readlink", "--", link }, function(result)
+            local pointsHere = result.exitCode == 0 and result.stdout:gsub("\n$", "") == source
+            if not pointsHere or (not installed[appid] and noctalia.removeFile(link)) then
+              noctalia.removeFile(source)
+            end
+            nextFile()
+          end)
+        then
           return
         end
-        if pointsHere then
-          noctalia.removeFile(link)
-        end
-        noctalia.removeFile(source)
-        nextFile()
-      end)
-    then
-      nextFile()
+      end
     end
+    done()
   end
   nextFile()
 end
@@ -378,8 +370,10 @@ end
 
 function IconTheme.cleanup(apps, current)
   local installed = {}
-  for _, app in ipairs(apps) do
-    installed[app.appid] = true
+  if enabled() then
+    for _, app in ipairs(apps) do
+      installed[app.appid] = true
+    end
   end
   pending[#pending + 1] = { installed = installed, current = current or {} }
   if not working then

@@ -1,3 +1,4 @@
+local iconTheme = require("./lib/icon_theme.luau")
 local steamLibrary = require("./lib/steam_library.luau")
 
 local REFRESH_SECONDS = 30
@@ -159,6 +160,9 @@ function onConfigChanged()
   local needsRescan = not sameFilter(prefixes, newPrefixes)
     or not sameFilter(appTypes, newTypes)
     or (enabled and not publishHicolorIcons)
+  if publishHicolorIcons and not enabled then
+    iconTheme.cleanup({})
+  end
   prefixes, appTypes, publishHicolorIcons = newPrefixes, newTypes, enabled
   if needsRescan then
     if scanning then
