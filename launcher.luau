@@ -13,6 +13,11 @@ local displayed, displayedById = {}, {}
 local publishHicolorIcons = noctalia.getConfig("publish_hicolor_icons") ~= false
 local rescanAfterCurrent = false
 
+-- Noctalia can recreate the provider on settings changes without calling onConfigChanged.
+if not publishHicolorIcons then
+  iconTheme.cleanup({})
+end
+
 local function excludedPrefixes()
   local values = {}
   for _, prefix in ipairs(noctalia.getConfig("excluded_name_prefixes") or {}) do
