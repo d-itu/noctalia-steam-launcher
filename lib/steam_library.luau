@@ -15,7 +15,7 @@ export type SteamApp = {
 }
 
 local SteamLibrary = {}
-local manifestCache, artworkCache = {}, {}
+local folderCache, manifestCache, artworkCache = {}, {}, {}
 
 local function addRoot(roots, seen, path, client)
   if type(path) == "string" and path:sub(1, 1) == "/" and not seen[path] then
@@ -206,7 +206,17 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
     rootIndex = rootIndex + 1
     addLibrary(root.path, root.client, root.path)
     local path = root.path .. "/steamapps/libraryfolders.vdf"
-    if not noctalia.fileExists(path) then
+    local info = noctalia.fileInfo(path)
+    local cached = folderCache[path]
+    if cached and sameFile(info, cached.info) then
+      for _, folder in ipairs(cached.paths) do
+        addLibrary(folder, root.client, root.path)
+      end
+      scanRoots()
+      return
+    end
+    folderCache[path] = nil
+    if not info and not noctalia.fileExists(path) then
       scanRoots()
       return
     end
@@ -222,12 +232,20 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
     if
       not noctalia.readFileAsync(path, function(contents, err)
         if contents then
+          local after = info and noctalia.fileInfo(path)
           local document, parseError = keyvalues.parse(contents)
-          if document and type(document.libraryfolders) == "table" then
+          if info and (#contents ~= info.size or not sameFile(info, after)) then
+            failed("libraryfolders changed during scan")
+          elseif document and type(document.libraryfolders) == "table" then
+            local paths = {}
             for _, folder in pairs(document.libraryfolders) do
-              if type(folder) == "table" then
+              if type(folder) == "table" and type(folder.path) == "string" then
+                paths[#paths + 1] = folder.path
                 addLibrary(folder.path, root.client, root.path)
               end
+            end
+            if info then
+              folderCache[path] = { info = info, paths = paths }
             end
           else
             failed(parseError or "missing libraryfolders")
