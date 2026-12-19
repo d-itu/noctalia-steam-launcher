@@ -15,6 +15,7 @@ export type SteamApp = {
 }
 
 local SteamLibrary = {}
+local manifestCache = {}
 
 local function addRoot(roots, seen, path, client)
   if type(path) == "string" and path:sub(1, 1) == "/" and not seen[path] then
@@ -44,7 +45,7 @@ local function clientRoots()
   return roots
 end
 
-local function installedApp(contents, appid, library)
+local function parseManifest(contents, appid, library)
   local document, parseError = keyvalues.parse(contents)
   if not document then
     return nil, parseError
@@ -74,15 +75,13 @@ local function installedApp(contents, appid, library)
     return nil, "invalid installdir"
   end
   local installDir = library .. "/steamapps/common/" .. dir
-  local info = noctalia.fileInfo(installDir)
-  if not info or not info.isDir then
-    return nil
-  end
-
-  return { appid = appid, name = state.name, installDir = installDir, library = library }
+  return { name = state.name, installDir = installDir }
 end
 
--- Reads one file per completion so no query callback parses an entire Steam library.
+local function sameFile(a, b)
+  return a and b and a.size == b.size and a.mtime == b.mtime
+end
+
 function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({ SteamApp }, { string }) -> ())
   local roots = clientRoots()
   local rootPaths = {}
@@ -92,6 +91,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
   local failedLibraries, failedManifests = {}, {}
+  local nextManifests = {}
   local rootIndex, fileIndex, metadataIndex = 1, 1, 1
 
   local function addLibrary(path, client, cacheRoot)
@@ -251,11 +251,45 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
     scanFiles()
   end
 
+  local function addInstalled(file, manifest)
+    if not manifest then
+      return
+    end
+    -- Installation directories can disappear independently of their manifests.
+    local info = noctalia.fileInfo(manifest.installDir)
+    if not info or not info.isDir then
+      return
+    end
+    local library = file.library
+    seenApps[file.appid] = true
+    apps[#apps + 1] = {
+      appid = file.appid,
+      name = manifest.name,
+      installDir = manifest.installDir,
+      library = library.path,
+      client = library.client,
+      cacheRoot = library.cacheRoot,
+      iconPath = iconPath(library.cacheRoot, file.appid),
+    }
+  end
+
   function scanFiles()
+    local start, deadline = fileIndex, os.clock() + 0.006
     while files[fileIndex] do
+      -- Cache hits no longer yield at readFileAsync. Bound work in a single callback.
+      if fileIndex - start >= 16 and os.clock() >= deadline and noctalia.readFileAsync("/dev/null", scanFiles) then
+        return
+      end
       local file = files[fileIndex]
       fileIndex = fileIndex + 1
       if not seenApps[file.appid] then
+        local info = noctalia.fileInfo(file.path)
+        local cached = manifestCache[file.path]
+        if cached and sameFile(cached.info, info) then
+          nextManifests[file.path] = cached
+          addInstalled(file, cached.manifest)
+          continue
+        end
         local function failed(reason)
           errors[#errors + 1] = file.path .. ": " .. tostring(reason)
           local old = previous[file.appid]
@@ -266,15 +300,17 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
         if
           noctalia.readFileAsync(file.path, function(contents, err)
             if contents then
-              local app, parseError = installedApp(contents, file.appid, file.library.path)
-              if app then
-                seenApps[file.appid] = true
-                app.client = file.library.client
-                app.cacheRoot = file.library.cacheRoot
-                app.iconPath = iconPath(file.library.cacheRoot, app.appid)
-                apps[#apps + 1] = app
-              elseif parseError then
+              local manifest, parseError = parseManifest(contents, file.appid, file.library.path)
+              local after = info and noctalia.fileInfo(file.path)
+              if parseError then
                 failed(parseError)
+              elseif info and (#contents ~= info.size or not sameFile(info, after)) then
+                failed("manifest changed during scan")
+              else
+                if info then
+                  nextManifests[file.path] = { info = info, manifest = manifest }
+                end
+                addInstalled(file, manifest)
               end
             else
               failed(err)
@@ -287,6 +323,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
         failed("could not queue read")
       end
     end
+    manifestCache = nextManifests
     -- A readable duplicate always takes precedence over a stale manifest.
     for id, old in pairs(previous) do
       if not seenApps[id] and (failedLibraries[old.library] or failedManifests[id]) then
