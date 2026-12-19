@@ -356,7 +356,12 @@ local advance = serial(function(nextTask)
     return
   end
   if task.installed then
-    cleanup(task.installed, task.current, nextTask)
+    cleanup(task.installed, task.current, function()
+      if task.onFinished then
+        task.onFinished()
+      end
+      nextTask()
+    end)
   else
     publish(task, nextTask)
   end
@@ -373,14 +378,14 @@ function IconTheme.publish(appid, resource, path, isVisible)
   end
 end
 
-function IconTheme.cleanup(apps, current)
+function IconTheme.cleanup(apps, current, onFinished)
   local installed = {}
   if enabled() then
     for _, app in ipairs(apps) do
       installed[app.appid] = true
     end
   end
-  pending[#pending + 1] = { installed = installed, current = current or {} }
+  pending[#pending + 1] = { installed = installed, current = current or {}, onFinished = onFinished }
   if not working then
     working = true
     advance()

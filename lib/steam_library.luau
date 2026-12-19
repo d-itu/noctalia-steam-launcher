@@ -11,6 +11,7 @@ export type SteamApp = {
   appType: string?,
   iconPath: string?,
   iconResource: appinfo.IconResource?,
+  metadataKnown: boolean?,
 }
 
 local SteamLibrary = {}
@@ -171,6 +172,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
         else
           local entry = metadata[id]
           if entry then
+            app.metadataKnown = true
             app.appType = entry.appType
             app.iconResource = entry.icon
           end

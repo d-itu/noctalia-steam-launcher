@@ -40,11 +40,68 @@ function ShortcutIcons.prepare(done)
   end
 end
 
-local function markUnusable(directory, key, reason)
-  unusable[key] = reason
+local function saveUnusable(directory)
   local contents = noctalia.json.encode({ parserVersion = PARSER_VERSION, unusable = unusable })
   if contents then
     noctalia.writeFile(directory .. "/unusable.json", contents)
+  end
+end
+
+local function markUnusable(directory, key, reason)
+  unusable[key] = reason
+  saveUnusable(directory)
+end
+
+local function resourceKey(appid, hash, format)
+  return appid .. ":" .. hash .. "." .. format
+end
+
+function ShortcutIcons.cleanup(apps)
+  local directory = cacheDirectory()
+  if not directory or not loaded then
+    return
+  end
+
+  -- Filtering does not uninstall a game, and missing metadata does not invalidate its icons.
+  local keep, unknown = {}, {}
+  for _, app in ipairs(apps) do
+    if not app.metadataKnown then
+      unknown[app.appid] = true
+    end
+    local resource = app.iconResource
+    while resource do
+      keep[resourceKey(app.appid, resource.hash, resource.format)] = true
+      resource = resource.fallback
+    end
+  end
+
+  for _, name in ipairs(noctalia.listDir(directory) or {}) do
+    local id, hash, format = name:match("^(%d+)%-(%x+)%-([a-z]+)$")
+    if id and #hash == 40 and (format == "zip" or format == "ico") then
+      if not unknown[id] and not keep[resourceKey(id, hash, format)] then
+        noctalia.removeFile(directory .. "/" .. name)
+      end
+    end
+  end
+
+  local function stale(key)
+    return not keep[key] and not unknown[tostring(key):match("^(%d+):")]
+  end
+  local changed = false
+  for key in pairs(unusable) do
+    if stale(key) then
+      unusable[key] = nil
+      changed = true
+    end
+  end
+  if changed then
+    saveUnusable(directory)
+  end
+  local now = os.time()
+  for key, deadline in pairs(failedUntil) do
+    if deadline <= now or stale(key) then
+      failedUntil[key] = nil
+    end
   end
 end
 
@@ -196,7 +253,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, done)
   end
   local output = directory .. "/" .. appid .. "-" .. resource.hash .. "-" .. resource.format
   local file = resource.hash .. "." .. resource.format
-  local failureKey = appid .. ":" .. file
+  local failureKey = resourceKey(appid, resource.hash, resource.format)
   local localPath = cacheRoot .. "/steam/games/" .. file
 
   local function download()

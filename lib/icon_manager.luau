@@ -30,7 +30,13 @@ return function(isVisible, onIcon)
             end
           end
         end
-        iconTheme.cleanup(visible, published)
+        -- Theme conversion may still be reading shortcut files. Only prune the latest complete snapshot.
+        local snapshot = cleanupApps
+        iconTheme.cleanup(visible, published, function()
+          if cleanupApps == snapshot and not working then
+            shortcutIcons.cleanup(snapshot)
+          end
+        end)
       end
       return
     end
@@ -85,7 +91,7 @@ return function(isVisible, onIcon)
     tasks = latest
     if not working then
       working = true
-      if #queue > 0 then
+      if #queue > 0 or complete then
         shortcutIcons.prepare(advance)
       else
         advance()
