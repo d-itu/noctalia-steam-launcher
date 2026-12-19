@@ -1,6 +1,8 @@
 local IconTheme = {}
 local pending = {}
 local working = false
+local published = {}
+local RECHECK_SECONDS = 300
 
 local PNG_SIGNATURE = "\137PNG\r\n\26\n"
 local MAX_IMAGE_SIZE = 8 * 1024 * 1024
@@ -161,19 +163,23 @@ local function linkIcon(appid, size, source, directoryRoot, canPublish, done)
           return
         end
         if previous == source then
-          done()
+          done(true)
           return
         end
-        if not noctalia.runAsync({ "ln", "-sfnT", "--", source, link }, function()
-          done()
-        end) then
+        if
+          not noctalia.runAsync({ "ln", "-sfnT", "--", source, link }, function(created)
+            done(created.exitCode == 0)
+          end)
+        then
           done()
         end
       elseif noctalia.fileExists(link) then
         done()
-      elseif not noctalia.runAsync({ "ln", "-s", "--", source, link }, function()
-        done()
-      end) then
+      elseif
+        not noctalia.runAsync({ "ln", "-s", "--", source, link }, function(created)
+          done(created.exitCode == 0)
+        end)
+      then
         done()
       end
     end)
@@ -191,6 +197,13 @@ local function publish(task, done)
     done()
     return
   end
+  local key = resource.hash .. "-" .. resource.format
+  local cached = published[appid]
+  if cached and cached.key == key and cached.untilTime > os.time() then
+    done()
+    return
+  end
+  published[appid] = nil
   local directory = noctalia.pluginDataDir()
   if not directory or not appid:match("^%d+$") or not resource.hash:match("^[0-9a-fA-F]+$") then
     done()
@@ -214,7 +227,7 @@ local function publish(task, done)
       else
         frames = icoFrames(data)
       end
-      local index = 1
+      local index, linked = 1, 0
       local function nextFrame()
         if not canPublish() then
           done()
@@ -222,6 +235,9 @@ local function publish(task, done)
         end
         local frame = frames[index]
         if not frame then
+          if linked > 0 and linked == #frames then
+            published[appid] = { key = key, untilTime = os.time() + RECHECK_SECONDS }
+          end
           done()
           return
         end
@@ -229,7 +245,12 @@ local function publish(task, done)
         local size = frame.size
         local output = directory .. "/theme-" .. appid .. "-" .. resource.hash .. "-" .. resource.format .. "-" .. size
         local function ready()
-          linkIcon(appid, size, output, directory, canPublish, nextFrame)
+          linkIcon(appid, size, output, directory, canPublish, function(success)
+            if success then
+              linked = linked + 1
+            end
+            nextFrame()
+          end)
         end
         local function generate()
           if not canPublish() then
@@ -306,6 +327,11 @@ local function publish(task, done)
 end
 
 local function cleanup(installed, current, done)
+  for appid, cached in pairs(published) do
+    if not installed[appid] or (current[appid] and current[appid] ~= cached.key) then
+      published[appid] = nil
+    end
+  end
   local root = noctalia.pluginDataDir()
   if not root then
     done()
