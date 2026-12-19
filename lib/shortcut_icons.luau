@@ -241,7 +241,7 @@ local function inspect(path, format, done)
   end
 end
 
-function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, done)
+function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, beforeDownload, done)
   if not isVisible() then
     done(nil)
     return
@@ -261,6 +261,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, done)
       done(nil)
       return
     end
+    beforeDownload()
     local staging = output .. "-source"
     local url = "https://media.steampowered.com/steamcommunity/public/images/apps/" .. appid .. "/" .. file
     if

@@ -1,6 +1,7 @@
 local iconTheme = require("./icon_theme.luau")
 local shortcutIcons = require("./shortcut_icons.luau")
 local serial = require("./serial.luau")
+local BATCH_MS = 16
 
 local function sameResource(a, b)
   if not a or not b then
@@ -24,13 +25,25 @@ local function reuseImage(task, app)
 end
 
 -- Keep one resolver running across library refreshes, even during slow downloads.
-return function(isVisible, onIcon)
+return function(isVisible, onIcons)
   local tasks, queue, index = {}, {}, 1
   local working = false
   local cleanupApps = nil
+  local changed, deadline = {}, 0
+
+  local function flush()
+    if #changed > 0 then
+      local batch = changed
+      changed = {}
+      onIcons(batch)
+    end
+  end
 
   local advance = serial(function(nextIcon)
     local task = queue[index]
+    if not task or (#changed > 0 and noctalia.nowMs() >= deadline) then
+      flush()
+    end
     if not task then
       working = false
       if cleanupApps then
@@ -68,14 +81,17 @@ return function(isVisible, onIcon)
         nextIcon()
         return
       end
-      shortcutIcons.resolve(appid, task.app.cacheRoot, resource, current, function(image)
+      shortcutIcons.resolve(appid, task.app.cacheRoot, resource, current, flush, function(image)
         if not current() then
           task.started = false
         elseif image then
           task.key = key
           task.info = noctalia.fileInfo(image)
           task.app.iconPath = image
-          onIcon(task.app)
+          if #changed == 0 then
+            deadline = noctalia.nowMs() + BATCH_MS
+          end
+          changed[#changed + 1] = task.app
           iconTheme.publish(appid, resource, image, current)
         elseif resource.fallback then
           resolve(resource.fallback)

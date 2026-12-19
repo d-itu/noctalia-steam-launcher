@@ -111,10 +111,16 @@ local function publish(text)
   launcher.setResults(text, results)
 end
 
-local updateIcons = createIconManager(isVisible, function(app)
-  local result = displayedById[app.appid]
-  if result and byId[app.appid] == app and result.icon ~= app.iconPath then
-    result.icon = app.iconPath
+local updateIcons = createIconManager(isVisible, function(changed)
+  local dirty = false
+  for _, app in ipairs(changed) do
+    local result = displayedById[app.appid]
+    if result and byId[app.appid] == app and result.icon ~= app.iconPath then
+      result.icon = app.iconPath
+      dirty = true
+    end
+  end
+  if dirty then
     launcher.setResults(currentQuery, displayed)
   end
 end)
@@ -150,8 +156,12 @@ end
 
 function onQuery(text)
   currentQuery = text
+  local previous = displayed
   refresh()
-  publish(text)
+  -- A fully cached scan can finish and publish synchronously.
+  if displayed == previous then
+    publish(text)
+  end
 end
 
 function onConfigChanged()
