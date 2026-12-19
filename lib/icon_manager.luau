@@ -9,6 +9,20 @@ local function sameResource(a, b)
   return a.hash == b.hash and a.format == b.format and sameResource(a.fallback, b.fallback)
 end
 
+local function reuseImage(task, app)
+  if not task.key then
+    return
+  end
+  local path = task.app.iconPath
+  local info = noctalia.fileInfo(path)
+  if info and not info.isDir and task.info and info.size == task.info.size and info.mtime == task.info.mtime then
+    app.iconPath = path
+  else
+    -- Leave the new snapshot's library artwork in place while resolving a replacement.
+    task.key, task.info = nil, nil
+  end
+end
+
 -- Keep one resolver running across library refreshes, even during slow downloads.
 return function(isVisible, onIcon)
   local tasks, queue, index = {}, {}, 1
@@ -47,11 +61,19 @@ return function(isVisible, onIcon)
       return tasks[appid] == task and isVisible(task.app)
     end
     local function resolve(resource)
+      local key = resource.hash .. "-" .. resource.format
+      -- Check the primary resource before reusing a fallback. Theme publication has its own retry schedule.
+      if current() and task.key == key then
+        iconTheme.publish(appid, resource, task.app.iconPath, current)
+        nextIcon()
+        return
+      end
       shortcutIcons.resolve(appid, task.app.cacheRoot, resource, current, function(image)
         if not current() then
           task.started = false
         elseif image then
-          task.key = resource.hash .. "-" .. resource.format
+          task.key = key
+          task.info = noctalia.fileInfo(image)
           task.app.iconPath = image
           onIcon(task.app)
           iconTheme.publish(appid, resource, image, current)
@@ -74,9 +96,7 @@ return function(isVisible, onIcon)
         local task = tasks[app.appid]
         if task and task.app.cacheRoot == app.cacheRoot and sameResource(task.app.iconResource, app.iconResource) then
           -- Retarget in-flight callbacks to the new snapshot without restarting the queue.
-          if task.key then
-            app.iconPath = task.app.iconPath
-          end
+          reuseImage(task, app)
           task.app = app
         else
           task = { app = app }
