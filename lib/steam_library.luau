@@ -1,9 +1,6 @@
 local keyvalues = require("./keyvalues.luau")
 local appinfo = require("./appinfo.luau")
-local shortcutIcons = require("./shortcut_icons.luau")
-local iconTheme = require("./icon_theme.luau")
 
-local serial = require("./serial.luau")
 export type SteamApp = {
   appid: string,
   name: string,
@@ -13,6 +10,7 @@ export type SteamApp = {
   cacheRoot: string,
   appType: string?,
   iconPath: string?,
+  iconResource: appinfo.IconResource?,
 }
 
 local SteamLibrary = {}
@@ -73,12 +71,7 @@ local function installedApp(contents, appid, library)
 end
 
 -- Reads one file per completion so no query callback parses an entire Steam library.
-function SteamLibrary.scanAsync(
-  isVisible: (SteamApp) -> boolean,
-  onApps: ({ SteamApp }, { string }) -> (),
-  onIcon: (SteamApp) -> (),
-  onFinished: ({ string }) -> ()
-)
+function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
   local roots = clientRoots()
   local rootPaths = {}
   for _, root in ipairs(roots) do
@@ -86,8 +79,7 @@ function SteamLibrary.scanAsync(
   end
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
-  local rootIndex, fileIndex, metadataIndex, iconIndex = 1, 1, 1, 1
-  local iconResources, publishedIcons = {}, {}
+  local rootIndex, fileIndex, metadataIndex = 1, 1, 1
 
   local function addLibrary(path, client, cacheRoot)
     if type(path) == "string" and path:sub(1, 1) == "/" and not seenLibraries[path] then
@@ -115,70 +107,11 @@ function SteamLibrary.scanAsync(
     return nil
   end
 
-  local scanIcons = serial(function(nextIcon)
-    local app, resource
-    while apps[iconIndex] do
-      app = apps[iconIndex]
-      iconIndex = iconIndex + 1
-      resource = isVisible(app) and iconResources[app.appid]
-      if resource then
-        break
-      end
-    end
-    if not resource then
-      if #errors == 0 then
-        local visibleApps = {}
-        for _, installed in ipairs(apps) do
-          if isVisible(installed) then
-            visibleApps[#visibleApps + 1] = installed
-          end
-        end
-        iconTheme.cleanup(visibleApps, publishedIcons)
-      end
-      onFinished(errors)
-      return
-    end
-
-    local function stillVisible()
-      return isVisible(app)
-    end
-    local function publishIcon(image, resolved)
-      if image and stillVisible() then
-        app.iconPath = image
-        onIcon(app)
-        publishedIcons[app.appid] = resolved.hash .. "-" .. resolved.format
-        iconTheme.publish(app.appid, resolved, image, stillVisible)
-      end
-      nextIcon()
-    end
-    shortcutIcons.resolve(app.appid, app.cacheRoot, resource, stillVisible, function(image)
-      if not image and resource.fallback and stillVisible() then
-        shortcutIcons.resolve(app.appid, app.cacheRoot, resource.fallback, stillVisible, function(fallbackImage)
-          publishIcon(fallbackImage, resource.fallback)
-        end)
-      else
-        publishIcon(image, resource)
-      end
-    end)
-  end)
-
   local scanRoots, scanLibraries, scanFiles
   local function scanMetadata()
     local root = roots[metadataIndex]
     if not root then
-      local hasIcons = false
-      for _, app in ipairs(apps) do
-        if isVisible(app) and iconResources[app.appid] then
-          hasIcons = true
-          break
-        end
-      end
-      onApps(apps, errors)
-      if hasIcons then
-        shortcutIcons.prepare(scanIcons)
-      else
-        scanIcons()
-      end
+      onFinished(apps, errors)
       return
     end
     metadataIndex = metadataIndex + 1
@@ -210,7 +143,7 @@ function SteamLibrary.scanAsync(
           local entry = metadata[tonumber(app.appid)]
           if entry then
             app.appType = entry.appType
-            iconResources[app.appid] = entry.icon
+            app.iconResource = entry.icon
           end
         end
       end

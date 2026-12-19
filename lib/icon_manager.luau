@@ -1,0 +1,95 @@
+local iconTheme = require("./icon_theme.luau")
+local shortcutIcons = require("./shortcut_icons.luau")
+local serial = require("./serial.luau")
+
+local function sameResource(a, b)
+  if not a or not b then
+    return a == b
+  end
+  return a.hash == b.hash and a.format == b.format and sameResource(a.fallback, b.fallback)
+end
+
+-- Keep one resolver running across library refreshes, even during slow downloads.
+return function(isVisible, onIcon)
+  local tasks, queue, index = {}, {}, 1
+  local working = false
+  local cleanupApps = nil
+
+  local advance = serial(function(nextIcon)
+    local task = queue[index]
+    if not task then
+      working = false
+      if cleanupApps then
+        local visible, published = {}, {}
+        for _, app in ipairs(cleanupApps) do
+          if isVisible(app) then
+            visible[#visible + 1] = app
+            local current = tasks[app.appid]
+            if current then
+              published[app.appid] = current.key
+            end
+          end
+        end
+        iconTheme.cleanup(visible, published)
+      end
+      return
+    end
+    index = index + 1
+    task.started = true
+    local appid = task.app.appid
+    local function current()
+      return tasks[appid] == task and isVisible(task.app)
+    end
+    local function resolve(resource)
+      shortcutIcons.resolve(appid, task.app.cacheRoot, resource, current, function(image)
+        if not current() then
+          task.started = false
+        elseif image then
+          task.key = resource.hash .. "-" .. resource.format
+          task.app.iconPath = image
+          onIcon(task.app)
+          iconTheme.publish(appid, resource, image, current)
+        elseif resource.fallback then
+          resolve(resource.fallback)
+          return
+        end
+        nextIcon()
+      end)
+    end
+    resolve(task.app.iconResource)
+  end)
+
+  return function(apps, complete)
+    local latest = {}
+    queue, index = {}, 1
+    cleanupApps = complete and apps or nil
+    for _, app in ipairs(apps) do
+      if app.iconResource and isVisible(app) then
+        local task = tasks[app.appid]
+        if task and task.app.cacheRoot == app.cacheRoot and sameResource(task.app.iconResource, app.iconResource) then
+          -- Retarget in-flight callbacks to the new snapshot without restarting the queue.
+          if task.key then
+            app.iconPath = task.app.iconPath
+          end
+          task.app = app
+        else
+          task = { app = app }
+        end
+        latest[app.appid] = task
+        if not working or not task.started then
+          task.started = false
+          queue[#queue + 1] = task
+        end
+      end
+    end
+    tasks = latest
+    if not working then
+      working = true
+      if #queue > 0 then
+        shortcutIcons.prepare(advance)
+      else
+        advance()
+      end
+    end
+  end
+end

@@ -1,3 +1,4 @@
+local createIconManager = require("./lib/icon_manager.luau")
 local iconTheme = require("./lib/icon_theme.luau")
 local steamLibrary = require("./lib/steam_library.luau")
 
@@ -110,6 +111,14 @@ local function publish(text)
   launcher.setResults(text, results)
 end
 
+local updateIcons = createIconManager(isVisible, function(app)
+  local result = displayedById[app.appid]
+  if result and byId[app.appid] == app and result.icon ~= app.iconPath then
+    result.icon = app.iconPath
+    launcher.setResults(currentQuery, displayed)
+  end
+end)
+
 local function refresh()
   local now = os.time()
   if scanning or (lastScan and now - lastScan < REFRESH_SECONDS) then
@@ -117,34 +126,26 @@ local function refresh()
   end
 
   scanning = true
-  steamLibrary.scanAsync(isVisible, function(found, errors)
-    if #found > 0 or #errors == 0 or not lastScan then
-      apps, byId = found, {}
-      for _, app in ipairs(apps) do
-        byId[app.appid] = app
-      end
-    end
-    if currentQuery ~= nil then
-      publish(currentQuery)
-    end
-  end, function(app)
-    local result = displayedById[app.appid]
-    if result and byId[app.appid] == app and result.icon ~= app.iconPath then
-      result.icon = app.iconPath
-      launcher.setResults(currentQuery, displayed)
-    end
-  end, function(errors)
+  steamLibrary.scanAsync(function(found, errors)
     scanning = false
     lastScan = os.time()
     for _, err in ipairs(errors) do
       noctalia.log("Steam library: " .. err)
     end
+    if #found > 0 or #errors == 0 or #apps == 0 then
+      apps, byId = found, {}
+      for _, app in ipairs(apps) do
+        byId[app.appid] = app
+      end
+      updateIcons(apps, #errors == 0)
+    end
+    if currentQuery ~= nil then
+      publish(currentQuery)
+    end
     if rescanAfterCurrent then
       rescanAfterCurrent = false
       lastScan = nil
       refresh()
-    elseif #apps == 0 and currentQuery ~= nil then
-      publish(currentQuery)
     end
   end)
 end
