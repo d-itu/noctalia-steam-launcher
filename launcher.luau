@@ -97,10 +97,11 @@ local function publish(text)
     results[#results] = nil
   end
 
-  if #results == 0 and #apps == 0 then
+  if #results == 0 and (#apps == 0 or query == "") then
+    local title = #apps > 0 and "All installed Steam apps are filtered out" or "No installed Steam apps found"
     results[1] = {
       id = "",
-      title = scanning and "Loading Steam library…" or "No installed Steam apps found",
+      title = scanning and #apps == 0 and "Loading Steam library…" or title,
       glyph = "brand-steam",
     }
   end
@@ -140,6 +141,8 @@ local function refresh()
       rescanAfterCurrent = false
       lastScan = nil
       refresh()
+    elseif #apps == 0 and currentQuery ~= nil then
+      publish(currentQuery)
     end
   end)
 end
