@@ -23,8 +23,24 @@ local function excludedPrefixes()
   return values
 end
 
-local function isExcluded(name, prefixes)
-  local lowerName = name:lower()
+local function excludedTypes()
+  local values = {}
+  for _, appType in ipairs(noctalia.getConfig("excluded_app_types") or { "Tool" }) do
+    if type(appType) == "string" then
+      local value = noctalia.string.trim(appType):lower()
+      if value ~= "" then
+        values[value] = true
+      end
+    end
+  end
+  return values
+end
+
+local function isExcluded(app, prefixes, appTypes)
+  if app.appType and appTypes[app.appType:lower()] then
+    return true
+  end
+  local lowerName = app.name:lower()
   for _, prefix in ipairs(prefixes) do
     if lowerName:sub(1, #prefix) == prefix then
       return true
@@ -36,9 +52,9 @@ end
 local function publish(text)
   local results = {}
   local query = noctalia.string.trim(text)
-  local prefixes = excludedPrefixes()
+  local prefixes, appTypes = excludedPrefixes(), excludedTypes()
   for _, app in ipairs(apps) do
-    if not isExcluded(app.name, prefixes) then
+    if not isExcluded(app, prefixes, appTypes) then
       local score = query == "" and 0 or noctalia.fuzzyScore(query, app.name)
       if score ~= nil then
         results[#results + 1] = {
@@ -130,7 +146,7 @@ end
 
 function onActivate(id)
   local app = byId[id]
-  if not app or isExcluded(app.name, excludedPrefixes()) then
+  if not app or isExcluded(app, excludedPrefixes(), excludedTypes()) then
     return
   end
 

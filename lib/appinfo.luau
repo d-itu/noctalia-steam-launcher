@@ -50,7 +50,7 @@ local function newParser(input, requested)
   end
 
   local position = 17
-  local cursor, recordEnd, appid, stack, linuxIcon, clientIcon
+  local cursor, recordEnd, appid, stack, appType, linuxIcon, clientIcon
   local results = {}
 
   local function step(limit)
@@ -71,7 +71,7 @@ local function newParser(input, requested)
         end
         if requested[appid] or requested[tostring(appid)] then
           cursor = position + 64
-          stack, linuxIcon, clientIcon = {}, nil, nil
+          stack, appType, linuxIcon, clientIcon = {}, nil, nil, nil
         end
         position = recordEnd
       else
@@ -87,13 +87,17 @@ local function newParser(input, requested)
             if cursor ~= recordEnd then
               error("unexpected trailing data for AppID " .. appid)
             end
+            local icon
             if linuxIcon then
-              results[appid] = { hash = linuxIcon, format = "zip" }
+              icon = { hash = linuxIcon, format = "zip" }
               if clientIcon then
-                results[appid].fallback = { hash = clientIcon, format = "ico" }
+                icon.fallback = { hash = clientIcon, format = "ico" }
               end
             elseif clientIcon then
-              results[appid] = { hash = clientIcon, format = "ico" }
+              icon = { hash = clientIcon, format = "ico" }
+            end
+            if appType or icon then
+              results[appid] = { appType = appType, icon = icon }
             end
             cursor = nil
           end
@@ -108,14 +112,16 @@ local function newParser(input, requested)
             if #stack >= MAX_DEPTH then
               error("appinfo nesting limit exceeded for AppID " .. appid)
             end
-            stack[#stack + 1] = stack[#stack] or (#stack == 1 and key == "common") or false
+            stack[#stack + 1] = #stack == 1 and key == "common"
           elseif kind == 1 then
             local value
             value, cursor = cstring(input, cursor, recordEnd - 1)
-            if stack[#stack] and validHash(value) then
-              if key == "linuxclienticon" then
+            if stack[#stack] then
+              if key == "type" and value ~= "" then
+                appType = value
+              elseif key == "linuxclienticon" and validHash(value) then
                 linuxIcon = value:lower()
-              elseif key == "clienticon" then
+              elseif key == "clienticon" and validHash(value) then
                 clientIcon = value:lower()
               end
             end
@@ -163,7 +169,13 @@ function AppInfo.iconResources(input, requested)
   while true do
     local result, parseError, finished = parser(128)
     if parseError then return nil, parseError end
-    if finished then return result end
+    if finished then
+      local resources = {}
+      for appid, metadata in pairs(result) do
+        resources[appid] = metadata.icon
+      end
+      return resources
+    end
   end
 end
 

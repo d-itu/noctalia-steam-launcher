@@ -9,11 +9,14 @@ key = "excluded_name_prefixes"
 type = "string_list"
 label_key = "settings.excluded_name_prefixes.label"
 description_key = "settings.excluded_name_prefixes.description"
-default = [
-  "Proton",
-  "Steam Linux Runtime",
-  "Steamworks Common Redistributables",
-]
+default = []
+
+[[setting]]
+key = "excluded_app_types"
+type = "string_list"
+label_key = "settings.excluded_app_types.label"
+description_key = "settings.excluded_app_types.description"
+default = ["Tool"]
 
 [[setting]]
 key = "publish_hicolor_icons"

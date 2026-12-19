@@ -1,6 +1,8 @@
 {
   "settings.excluded_name_prefixes.label": "Excluded name prefixes",
-  "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive). Leave empty to show all entries.",
+  "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive).",
+  "settings.excluded_app_types.label": "Excluded app types",
+  "settings.excluded_app_types.description": "Hide Steam app types such as Tool or Demo (case insensitive). Leave empty to disable type filtering.",
   "settings.publish_hicolor_icons.label": "Publish Steam icons to hicolor",
   "settings.publish_hicolor_icons.description": "Create links named steam_app_<AppID> to generated icons in the user hicolor theme."
 }

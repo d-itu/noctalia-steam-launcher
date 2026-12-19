@@ -62,8 +62,8 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
   end
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
-  local rootIndex, libraryIndex, fileIndex, iconIndex = 1, 1, 1, 1
-  local publishedIcons = {}
+  local rootIndex, libraryIndex, fileIndex, metadataIndex, iconIndex = 1, 1, 1, 1, 1
+  local iconResources, publishedIcons = {}, {}
 
   local function addLibrary(path, client, cacheRoot)
     if type(path) == "string" and path:sub(1, 1) == "/" and not seenLibraries[path] then
@@ -91,15 +91,53 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
     return nil
   end
 
-  local scanRoots, scanLibraries, scanFiles, scanIcons
-  function scanIcons()
-    local root = roots[iconIndex]
-    if not root then
+  local function scanIcons()
+    local app, resource
+    while apps[iconIndex] do
+      app = apps[iconIndex]
+      iconIndex = iconIndex + 1
+      resource = iconResources[app.appid]
+      if resource then break end
+    end
+    if not resource then
       if #errors == 0 then iconTheme.cleanup(apps, publishedIcons) end
       onFinished(errors)
       return
     end
-    iconIndex = iconIndex + 1
+
+    local function publishIcon(image, resolved)
+      if image then
+        app.iconPath = image
+        onIcon(app)
+        publishedIcons[app.appid] = resolved.hash .. "-" .. resolved.format
+        iconTheme.publish(app.appid, resolved, image)
+      end
+      scanIcons()
+    end
+    shortcutIcons.resolve(app.appid, app.cacheRoot, resource, function(image)
+      if not image and resource.fallback then
+        shortcutIcons.resolve(app.appid, app.cacheRoot, resource.fallback, function(fallbackImage)
+          publishIcon(fallbackImage, resource.fallback)
+        end)
+      else
+        publishIcon(image, resource)
+      end
+    end)
+  end
+
+  local scanRoots, scanLibraries, scanFiles
+  local function scanMetadata()
+    local root = roots[metadataIndex]
+    if not root then
+      onApps(apps, errors)
+      if next(iconResources) then
+        shortcutIcons.prepare(scanIcons)
+      else
+        scanIcons()
+      end
+      return
+    end
+    metadataIndex = metadataIndex + 1
     local requested = {}
     local matching = {}
     for _, app in ipairs(apps) do
@@ -108,27 +146,27 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
         matching[#matching + 1] = app
       end
     end
-    if #matching == 0 then scanIcons(); return end
+    if #matching == 0 then scanMetadata(); return end
 
     local path = root.path .. "/appcache/appinfo.vdf"
-    if not noctalia.fileExists(path) then scanIcons(); return end
+    if not noctalia.fileExists(path) then scanMetadata(); return end
     if not noctalia.readFileAsync(path, function(contents, err)
       if not contents then
         errors[#errors + 1] = path .. ": " .. tostring(err)
-        scanIcons()
+        scanMetadata()
         return
       end
       local parser, parseError = appinfo.newParser(contents, requested)
       if not parser then
         errors[#errors + 1] = path .. ": " .. parseError
-        scanIcons()
+        scanMetadata()
         return
       end
       local function advance()
-        local resources, stepError, finished = parser(64)
+        local metadata, stepError, finished = parser(64)
         if stepError then
           errors[#errors + 1] = path .. ": " .. stepError
-          scanIcons()
+          scanMetadata()
           return
         end
         if not finished then
@@ -136,51 +174,29 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
           if not noctalia.readFileAsync("/dev/null", function(_, scheduleError)
             if scheduleError then
               errors[#errors + 1] = path .. ": " .. scheduleError
-              scanIcons()
+              scanMetadata()
             else
               advance()
             end
           end) then
             errors[#errors + 1] = path .. ": could not queue parser continuation"
-            scanIcons()
+            scanMetadata()
           end
           return
         end
-        local index = 1
-        local function nextIcon()
-          local app = matching[index]
-          if not app then scanIcons(); return end
-          index = index + 1
-          local resource = resources[tonumber(app.appid)]
-          if not resource then nextIcon(); return end
-          shortcutIcons.resolve(app.appid, root.path, resource, function(image)
-            if image then
-              app.iconPath = image
-              onIcon(app)
-              publishedIcons[app.appid] = resource.hash .. "-" .. resource.format
-              iconTheme.publish(app.appid, resource, image)
-              nextIcon()
-            elseif resource.fallback then
-              shortcutIcons.resolve(app.appid, root.path, resource.fallback, function(fallbackImage)
-                if fallbackImage then
-                  app.iconPath = fallbackImage
-                  onIcon(app)
-                  publishedIcons[app.appid] = resource.fallback.hash .. "-" .. resource.fallback.format
-                  iconTheme.publish(app.appid, resource.fallback, fallbackImage)
-                end
-                nextIcon()
-              end)
-            else
-              nextIcon()
-            end
-          end)
+        for _, app in ipairs(matching) do
+          local entry = metadata[tonumber(app.appid)]
+          if entry then
+            app.appType = entry.appType
+            iconResources[app.appid] = entry.icon
+          end
         end
-        nextIcon()
+        scanMetadata()
       end
       advance()
     end) then
       errors[#errors + 1] = path .. ": could not queue read"
-      scanIcons()
+      scanMetadata()
     end
   end
 
@@ -252,12 +268,7 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
         end
         return a.name < b.name
       end)
-      onApps(apps, errors)
-      if #apps == 0 then
-        scanIcons()
-      else
-        shortcutIcons.prepare(scanIcons)
-      end
+      scanMetadata()
       return
     end
     fileIndex = fileIndex + 1
