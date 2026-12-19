@@ -15,7 +15,7 @@ export type SteamApp = {
 }
 
 local SteamLibrary = {}
-local manifestCache = {}
+local manifestCache, artworkCache = {}, {}
 
 local function addRoot(roots, seen, path, client)
   if type(path) == "string" and path:sub(1, 1) == "/" and not seen[path] then
@@ -91,7 +91,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
   local failedLibraries, failedManifests = {}, {}
-  local nextManifests = {}
+  local nextManifests, nextArtwork = {}, {}
   local rootIndex, fileIndex, metadataIndex = 1, 1, 1
 
   local function addLibrary(path, client, cacheRoot)
@@ -103,21 +103,36 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
 
   local function iconPath(cacheRoot, appid)
     local dir = cacheRoot .. "/appcache/librarycache/" .. appid
+    local stamp = noctalia.fileInfo(dir)
+    if not stamp or not stamp.isDir then
+      return nil
+    end
+    local cached = artworkCache[dir]
+    if cached and sameFile(cached.info, stamp) and (not cached.path or noctalia.fileExists(cached.path)) then
+      nextArtwork[dir] = cached
+      return cached.path
+    end
     local filenames = noctalia.listDir(dir)
     if not filenames then
       return nil
     end
-    table.sort(filenames)
+    local selected, complete = nil, true
     for _, filename in ipairs(filenames) do
-      if filename:match("^[0-9a-f]+%.jpg$") and #filename == 44 then
-        local path = dir .. "/" .. filename
-        local info = noctalia.fileInfo(path)
-        if info and not info.isDir then
-          return path
+      if #filename == 44 and filename:match("^[0-9a-f]+%.jpg$") and (not selected or filename < selected) then
+        local info = noctalia.fileInfo(dir .. "/" .. filename)
+        if not info then
+          complete = false
+        elseif not info.isDir then
+          selected = filename
         end
       end
     end
-    return nil
+    local path = selected and dir .. "/" .. selected
+    -- An empty directory is cacheable; a failed lookup is not.
+    if complete then
+      nextArtwork[dir] = { info = stamp, path = path }
+    end
+    return path
   end
 
   local scanRoots, scanLibraries, scanFiles
@@ -323,7 +338,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
         failed("could not queue read")
       end
     end
-    manifestCache = nextManifests
+    manifestCache, artworkCache = nextManifests, nextArtwork
     -- A readable duplicate always takes precedence over a stale manifest.
     for id, old in pairs(previous) do
       if not seenApps[id] and (failedLibraries[old.library] or failedManifests[id]) then
