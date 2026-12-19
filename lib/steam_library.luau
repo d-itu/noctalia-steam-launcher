@@ -54,7 +54,7 @@ local function installedApp(contents, appid, library)
 end
 
 -- Reads one file per completion so no query callback parses an entire Steam library.
-function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
+function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
   local roots = clientRoots()
   local rootPaths = {}
   for _, root in ipairs(roots) do
@@ -96,27 +96,36 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
     while apps[iconIndex] do
       app = apps[iconIndex]
       iconIndex = iconIndex + 1
-      resource = iconResources[app.appid]
+      resource = isVisible(app) and iconResources[app.appid]
       if resource then break end
     end
     if not resource then
-      if #errors == 0 then iconTheme.cleanup(apps, publishedIcons) end
+      if #errors == 0 then
+        local visibleApps = {}
+        for _, installed in ipairs(apps) do
+          if isVisible(installed) then visibleApps[#visibleApps + 1] = installed end
+        end
+        iconTheme.cleanup(visibleApps, publishedIcons)
+      end
       onFinished(errors)
       return
     end
 
+    local function stillVisible()
+      return isVisible(app)
+    end
     local function publishIcon(image, resolved)
-      if image then
+      if image and stillVisible() then
         app.iconPath = image
         onIcon(app)
         publishedIcons[app.appid] = resolved.hash .. "-" .. resolved.format
-        iconTheme.publish(app.appid, resolved, image)
+        iconTheme.publish(app.appid, resolved, image, stillVisible)
       end
       scanIcons()
     end
-    shortcutIcons.resolve(app.appid, app.cacheRoot, resource, function(image)
-      if not image and resource.fallback then
-        shortcutIcons.resolve(app.appid, app.cacheRoot, resource.fallback, function(fallbackImage)
+    shortcutIcons.resolve(app.appid, app.cacheRoot, resource, stillVisible, function(image)
+      if not image and resource.fallback and stillVisible() then
+        shortcutIcons.resolve(app.appid, app.cacheRoot, resource.fallback, stillVisible, function(fallbackImage)
           publishIcon(fallbackImage, resource.fallback)
         end)
       else
@@ -129,8 +138,15 @@ function SteamLibrary.scanAsync(onApps, onIcon, onFinished)
   local function scanMetadata()
     local root = roots[metadataIndex]
     if not root then
+      local hasIcons = false
+      for _, app in ipairs(apps) do
+        if isVisible(app) and iconResources[app.appid] then
+          hasIcons = true
+          break
+        end
+      end
       onApps(apps, errors)
-      if next(iconResources) then
+      if hasIcons then
         shortcutIcons.prepare(scanIcons)
       else
         scanIcons()

@@ -94,12 +94,13 @@ local function savePng(path, data, size)
   return false
 end
 
-local function linkIcon(appid, size, source, directoryRoot, done)
-  if not enabled() then done(); return end
+local function linkIcon(appid, size, source, directoryRoot, canPublish, done)
+  if not canPublish() then done(); return end
   local directory = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps"
   if not noctalia.mkdirAll(directory) then done(); return end
   local link = directory .. "/steam_app_" .. appid .. ".png"
   if not noctalia.runAsync({ "readlink", "--", link }, function(result)
+    if not canPublish() then done(); return end
     if result.exitCode == 0 then
       local previous = result.stdout:gsub("\n$", "")
       local ownedPrefix = directoryRoot .. "/theme-" .. appid .. "-"
@@ -119,13 +120,16 @@ end
 
 local function publish(task, done)
   local appid, resource, path = task.appid, task.resource, task.path
-  if not enabled() then done(); return end
+  local function canPublish()
+    return enabled() and task.isVisible()
+  end
+  if not canPublish() then done(); return end
   local directory = noctalia.pluginDataDir()
   if not directory or not appid:match("^%d+$") or not resource.hash:match("^[0-9a-fA-F]+$") then done(); return end
   directory = directory .. "/theme-icons"
   if not noctalia.mkdirAll(directory) then done(); return end
   if not noctalia.readFileAsync(path, function(data)
-    if not data then done(); return end
+    if not data or not canPublish() then done(); return end
     local frames
     if pngDimensions(data) then
       local width, height = pngDimensions(data)
@@ -135,16 +139,17 @@ local function publish(task, done)
     end
     local index = 1
     local function nextFrame()
-      if not enabled() then done(); return end
+      if not canPublish() then done(); return end
       local frame = frames[index]
       if not frame then done(); return end
       index = index + 1
       local size = frame.size
       local output = directory .. "/theme-" .. appid .. "-" .. resource.hash .. "-" .. resource.format .. "-" .. size
       local function ready()
-        linkIcon(appid, size, output, directory, nextFrame)
+        linkIcon(appid, size, output, directory, canPublish, nextFrame)
       end
       local function generate()
+        if not canPublish() then done(); return end
         if frame.png then
           if savePng(output, frame.png, size) then ready() else nextFrame() end
         elseif noctalia.commandExists("magick") then
@@ -153,7 +158,7 @@ local function publish(task, done)
             if result.exitCode ~= 0 then noctalia.removeFile(temporary); nextFrame(); return end
             if not noctalia.readFileAsync(temporary, function(image)
               local width, height = pngDimensions(image)
-              if width == size and height == size and noctalia.renameFile(temporary, output) then
+              if canPublish() and width == size and height == size and noctalia.renameFile(temporary, output) then
                 ready()
               else
                 noctalia.removeFile(temporary)
@@ -217,9 +222,9 @@ local function advance()
   end
 end
 
-function IconTheme.publish(appid, resource, path)
-  if not enabled() then return end
-  pending[#pending + 1] = { appid = appid, resource = resource, path = path }
+function IconTheme.publish(appid, resource, path, isVisible)
+  if not enabled() or not isVisible() then return end
+  pending[#pending + 1] = { appid = appid, resource = resource, path = path, isVisible = isVisible }
   if not working then working = true; advance() end
 end
 

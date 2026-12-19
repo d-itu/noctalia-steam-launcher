@@ -150,7 +150,8 @@ local function inspect(path, format, done)
   end) then done(nil) end
 end
 
-function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
+function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, done)
+  if not isVisible() then done(nil); return end
   local directory = cacheDirectory()
   if not directory or not noctalia.mkdirAll(directory) then done(nil); return end
   local output = directory .. "/" .. appid .. "-" .. resource.hash .. "-" .. resource.format
@@ -159,13 +160,14 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
   local localPath = cacheRoot .. "/steam/games/" .. file
 
   local function download()
-    if unusable[failureKey] or (failedUntil[failureKey] and os.time() < failedUntil[failureKey]) then
+    if not isVisible() or unusable[failureKey] or (failedUntil[failureKey] and os.time() < failedUntil[failureKey]) then
       done(nil)
       return
     end
     local staging = output .. "-source"
     local url = "https://media.steampowered.com/steamcommunity/public/images/apps/" .. appid .. "/" .. file
     if not noctalia.download(url, staging, function(ok)
+      if not isVisible() then noctalia.removeFile(staging); done(nil); return end
       local info = ok and noctalia.fileInfo(staging)
       if not info or info.isDir or info.size > MAX_RESOURCE_SIZE then
         noctalia.removeFile(staging)
@@ -175,6 +177,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
       end
       inspect(staging, resource.format, function(image, reason)
         noctalia.removeFile(staging)
+        if not isVisible() then done(nil); return end
         if image then
           local result = saveFinal(output, image)
           if result then failedUntil[failureKey] = nil end
@@ -196,8 +199,10 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
   end
 
   local function resolveUncached()
+    if not isVisible() then done(nil); return end
     if noctalia.fileExists(localPath) then
       inspect(localPath, resource.format, function(image, reason)
+        if not isVisible() then done(nil); return end
         if image then
           if image:sub(1, 4) == "\0\0\1\0" then
             done(localPath)
@@ -218,6 +223,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, done)
 
   if noctalia.fileExists(output) then
     if not noctalia.readFileAsync(output, function(image)
+      if not isVisible() then done(nil); return end
       if (resource.format == "zip" and pngSize(image))
           or (resource.format ~= "zip" and (pngSize(image) or icoSize(image))) then
         done(output)

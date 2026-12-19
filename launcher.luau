@@ -36,7 +36,19 @@ local function excludedTypes()
   return values
 end
 
-local function isExcluded(app, prefixes, appTypes)
+local function sameFilter(a, b)
+  for key, value in pairs(a) do
+    if b[key] ~= value then return false end
+  end
+  for key in pairs(b) do
+    if a[key] == nil then return false end
+  end
+  return true
+end
+
+local prefixes, appTypes = excludedPrefixes(), excludedTypes()
+
+local function isExcluded(app)
   if app.appType and appTypes[app.appType:lower()] then
     return true
   end
@@ -49,12 +61,15 @@ local function isExcluded(app, prefixes, appTypes)
   return false
 end
 
+local function isVisible(app)
+  return not isExcluded(app)
+end
+
 local function publish(text)
   local results = {}
   local query = noctalia.string.trim(text)
-  local prefixes, appTypes = excludedPrefixes(), excludedTypes()
   for _, app in ipairs(apps) do
-    if not isExcluded(app, prefixes, appTypes) then
+    if isVisible(app) then
       local score = query == "" and 0 or noctalia.fuzzyScore(query, app.name)
       if score ~= nil then
         results[#results + 1] = {
@@ -92,7 +107,7 @@ local function refresh()
 
   scanning = true
   local foundApps
-  steamLibrary.scanAsync(function(found, errors)
+  steamLibrary.scanAsync(isVisible, function(found, errors)
     foundApps = found
     if #found > 0 or #errors == 0 or not lastScan then
       apps, byId = found, {}
@@ -128,9 +143,12 @@ function onQuery(text)
 end
 
 function onConfigChanged()
+  local newPrefixes, newTypes = excludedPrefixes(), excludedTypes()
   local enabled = noctalia.getConfig("publish_hicolor_icons") ~= false
-  if not enabled then rescanAfterCurrent = false end
-  if enabled and not publishHicolorIcons then
+  local needsRescan = not sameFilter(prefixes, newPrefixes) or not sameFilter(appTypes, newTypes)
+    or (enabled and not publishHicolorIcons)
+  prefixes, appTypes, publishHicolorIcons = newPrefixes, newTypes, enabled
+  if needsRescan then
     if scanning then
       rescanAfterCurrent = true
     else
@@ -138,7 +156,6 @@ function onConfigChanged()
       refresh()
     end
   end
-  publishHicolorIcons = enabled
   if currentQuery ~= nil then
     publish(currentQuery)
   end
@@ -146,7 +163,7 @@ end
 
 function onActivate(id)
   local app = byId[id]
-  if not app or isExcluded(app, excludedPrefixes(), excludedTypes()) then
+  if not app or not isVisible(app) then
     return
   end
 
