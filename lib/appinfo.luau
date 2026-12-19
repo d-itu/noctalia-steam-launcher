@@ -1,3 +1,11 @@
+export type IconResource = {
+  hash: string,
+  format: "zip" | "ico",
+  fallback: IconResource?,
+}
+
+type Metadata = { appType: string?, icon: IconResource? }
+
 local AppInfo = {}
 
 local MAX_DEPTH = 64
@@ -166,7 +174,12 @@ local function parse(length, requested, checkpoint, warn)
   error("missing appinfo record terminator")
 end
 
-function AppInfo.readAsync(path, requested, warn, done)
+function AppInfo.readAsync(
+  path: string,
+  requested: { [number]: boolean },
+  warn: (string) -> (),
+  done: ({ [number]: Metadata }?, string?) -> ()
+)
   local info, err = noctalia.fileInfo(path)
   if not info then
     done(nil, err)

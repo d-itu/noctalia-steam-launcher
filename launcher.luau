@@ -54,21 +54,17 @@ end
 
 local prefixes, appTypes = excludedPrefixes(), excludedTypes()
 
-local function isExcluded(app)
+local function isVisible(app)
   if app.appType and appTypes[app.appType:lower()] then
-    return true
+    return false
   end
   local lowerName = app.name:lower()
   for _, prefix in ipairs(prefixes) do
     if lowerName:sub(1, #prefix) == prefix then
-      return true
+      return false
     end
   end
-  return false
-end
-
-local function isVisible(app)
-  return not isExcluded(app)
+  return true
 end
 
 local function publish(text)

@@ -4,6 +4,17 @@ local shortcutIcons = require("./shortcut_icons.luau")
 local iconTheme = require("./icon_theme.luau")
 
 local serial = require("./serial.luau")
+export type SteamApp = {
+  appid: string,
+  name: string,
+  installDir: string,
+  library: string,
+  client: "native" | "flatpak",
+  cacheRoot: string,
+  appType: string?,
+  iconPath: string?,
+}
+
 local SteamLibrary = {}
 
 local function addRoot(roots, seen, path, client)
@@ -62,7 +73,12 @@ local function installedApp(contents, appid, library)
 end
 
 -- Reads one file per completion so no query callback parses an entire Steam library.
-function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
+function SteamLibrary.scanAsync(
+  isVisible: (SteamApp) -> boolean,
+  onApps: ({ SteamApp }, { string }) -> (),
+  onIcon: (SteamApp) -> (),
+  onFinished: ({ string }) -> ()
+)
   local roots = clientRoots()
   local rootPaths = {}
   for _, root in ipairs(roots) do
