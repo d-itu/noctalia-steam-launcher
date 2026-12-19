@@ -17,4 +17,7 @@ A Noctalia launcher provider for searching and launching installed Steam games.
 
 - set `excluded_name_prefixes` to hide matched items. Proton and Linux runtime
   installations are hidden by default.
+- `publish_hicolor_icons` (default: `true`) publishes generated Steam game icons
+  as `steam_app_<AppID>.png` symlinks in the user hicolor icon theme, so noctalia
+  can find them by app id.
 
