@@ -3,6 +3,7 @@ local appinfo = require("./appinfo.luau")
 local shortcutIcons = require("./shortcut_icons.luau")
 local iconTheme = require("./icon_theme.luau")
 
+local serial = require("./serial.luau")
 local SteamLibrary = {}
 
 local function addRoot(roots, seen, path, client)
@@ -98,7 +99,7 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
     return nil
   end
 
-  local function scanIcons()
+  local scanIcons = serial(function(nextIcon)
     local app, resource
     while apps[iconIndex] do
       app = apps[iconIndex]
@@ -132,7 +133,7 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
         publishedIcons[app.appid] = resolved.hash .. "-" .. resolved.format
         iconTheme.publish(app.appid, resolved, image, stillVisible)
       end
-      scanIcons()
+      nextIcon()
     end
     shortcutIcons.resolve(app.appid, app.cacheRoot, resource, stillVisible, function(image)
       if not image and resource.fallback and stillVisible() then
@@ -143,7 +144,7 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
         publishIcon(image, resource)
       end
     end)
-  end
+  end)
 
   local scanRoots, scanLibraries, scanFiles
   local function scanMetadata()

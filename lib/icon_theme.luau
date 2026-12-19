@@ -1,3 +1,4 @@
+local serial = require("./serial.luau")
 local IconTheme = {}
 local pending = {}
 local working = false
@@ -370,18 +371,18 @@ local function cleanup(installed, current, done)
   nextFile()
 end
 
-local function advance()
+local advance = serial(function(nextTask)
   local task = table.remove(pending, 1)
   if not task then
     working = false
     return
   end
   if task.installed then
-    cleanup(task.installed, task.current, advance)
+    cleanup(task.installed, task.current, nextTask)
   else
-    publish(task, advance)
+    publish(task, nextTask)
   end
-end
+end)
 
 function IconTheme.publish(appid, resource, path, isVisible)
   if not enabled() or not isVisible() then
