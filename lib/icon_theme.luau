@@ -4,6 +4,7 @@ local pending = {}
 local working = false
 local published = {}
 local RECHECK_SECONDS = 300
+local RETRY_SECONDS = 90
 
 local imageInfo = require("./image.luau")
 
@@ -116,25 +117,25 @@ local function linkIcon(appid, size, source, directoryRoot, canPublish, done)
         local previous = result.stdout:gsub("\n$", "")
         local ownedPrefix = directoryRoot .. "/theme-" .. appid .. "-"
         if previous:sub(1, #ownedPrefix) ~= ownedPrefix then
-          done()
+          done("skipped")
           return
         end
         if previous == source then
-          done(true)
+          done("linked")
           return
         end
         if
           not noctalia.runAsync({ "ln", "-sfnT", "--", source, link }, function(created)
-            done(created.exitCode == 0)
+            done(created.exitCode == 0 and "linked" or "failed")
           end)
         then
           done()
         end
       elseif noctalia.fileExists(link) then
-        done()
+        done("skipped")
       elseif
         not noctalia.runAsync({ "ln", "-s", "--", source, link }, function(created)
-          done(created.exitCode == 0)
+          done(created.exitCode == 0 and "linked" or "failed")
         end)
       then
         done()
@@ -156,11 +157,14 @@ local function publish(task, done)
   end
   local key = resource.hash .. "-" .. resource.format
   local cached = published[appid]
-  if cached and cached.key == key and cached.untilTime > os.time() then
+  if cached and cached.key ~= key then
+    cached = nil
+    published[appid] = nil
+  end
+  if cached and cached.untilTime > os.time() then
     done()
     return
   end
-  published[appid] = nil
   local directory = noctalia.pluginDataDir()
   if not directory or not appid:match("^%d+$") or not resource.hash:match("^[0-9a-fA-F]+$") then
     done()
@@ -184,30 +188,41 @@ local function publish(task, done)
       else
         frames = icoFrames(data)
       end
-      local index, linked = 1, 0
-      local function nextFrame()
+      local index = 1
+      local state = { key = key, sizes = {}, linked = false, untilTime = os.time() + RECHECK_SECONDS }
+      local function remember(size, result)
+        state.sizes[size] = result
+        state.linked = state.linked or result.status == "linked"
+        state.untilTime = math.min(state.untilTime, result.untilTime)
+      end
+      local advanceFrame = serial(function(nextFrame)
         if not canPublish() then
           done()
           return
         end
         local frame = frames[index]
         if not frame then
-          if linked > 0 and linked == #frames then
-            published[appid] = { key = key, untilTime = os.time() + RECHECK_SECONDS }
-          end
+          published[appid] = state
           done()
           return
         end
         index = index + 1
         local size = frame.size
+        local previous = cached and cached.sizes[size]
+        if previous and previous.untilTime > os.time() then
+          remember(size, previous)
+          nextFrame()
+          return
+        end
+        local function finish(status)
+          status = status or "failed"
+          local delay = status == "failed" and RETRY_SECONDS or RECHECK_SECONDS
+          remember(size, { status = status, untilTime = os.time() + delay })
+          nextFrame()
+        end
         local output = directory .. "/theme-" .. appid .. "-" .. resource.hash .. "-" .. resource.format .. "-" .. size
         local function ready()
-          linkIcon(appid, size, output, directory, canPublish, function(success)
-            if success then
-              linked = linked + 1
-            end
-            nextFrame()
-          end)
+          linkIcon(appid, size, output, directory, canPublish, finish)
         end
         local function generate()
           if not canPublish() then
@@ -218,7 +233,7 @@ local function publish(task, done)
             if savePng(output, frame.png, size) then
               ready()
             else
-              nextFrame()
+              finish("failed")
             end
           elseif noctalia.commandExists("magick") then
             local temporary = output .. "-ready"
@@ -228,7 +243,7 @@ local function publish(task, done)
                 function(result)
                   if result.exitCode ~= 0 then
                     noctalia.removeFile(temporary)
-                    nextFrame()
+                    finish("failed")
                     return
                   end
                   if
@@ -243,20 +258,20 @@ local function publish(task, done)
                         ready()
                       else
                         noctalia.removeFile(temporary)
-                        nextFrame()
+                        finish("failed")
                       end
                     end)
                   then
                     noctalia.removeFile(temporary)
-                    nextFrame()
+                    finish("failed")
                   end
                 end
               )
             then
-              nextFrame()
+              finish("failed")
             end
           else
-            nextFrame()
+            finish("unavailable")
           end
         end
         if noctalia.fileExists(output) then
@@ -275,8 +290,8 @@ local function publish(task, done)
         else
           generate()
         end
-      end
-      ensureThemeIndex(nextFrame)
+      end)
+      ensureThemeIndex(advanceFrame)
     end)
   then
     done()
@@ -307,12 +322,19 @@ local function cleanup(installed, current, done)
       index = index + 1
       local appid, hash, format, size = name:match("^theme%-(%d+)%-(%x+)%-([a-z]+)%-(%d+)$")
       if appid and (not installed[appid] or (current[appid] and current[appid] ~= hash .. "-" .. format)) then
+        -- Retire missing sizes only after a replacement has been linked. Failed sizes keep their old link.
+        local state = published[appid]
+        local result = state and state.sizes[tonumber(size)]
+        if result and (result.status == "failed" or result.status == "unavailable") then
+          continue
+        end
+        local retired = state and state.linked and not result
         local source = directory .. "/" .. name
         local link = dataHome() .. "/icons/hicolor/" .. size .. "x" .. size .. "/apps/steam_app_" .. appid .. ".png"
         if
           noctalia.runAsync({ "readlink", "--", link }, function(result)
             local pointsHere = result.exitCode == 0 and result.stdout:gsub("\n$", "") == source
-            if not pointsHere or (not installed[appid] and noctalia.removeFile(link)) then
+            if not pointsHere or ((not installed[appid] or retired) and noctalia.removeFile(link)) then
               noctalia.removeFile(source)
             end
             nextFile()
