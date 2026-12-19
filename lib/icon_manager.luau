@@ -1,3 +1,4 @@
+local fileInfo = require("./file_info.luau")
 local iconTheme = require("./icon_theme.luau")
 local shortcutIcons = require("./shortcut_icons.luau")
 local serial = require("./serial.luau")
@@ -16,7 +17,7 @@ local function reuseImage(task, app)
   end
   local path = task.app.iconPath
   local info = noctalia.fileInfo(path)
-  if info and not info.isDir and task.info and info.size == task.info.size and info.mtime == task.info.mtime then
+  if info and not info.isDir and fileInfo.sameFile(task.info, info) then
     app.iconPath = path
   else
     -- Leave the new snapshot's library artwork in place while resolving a replacement.

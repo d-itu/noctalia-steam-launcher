@@ -1,3 +1,5 @@
+local fileInfo = require("./file_info.luau")
+
 export type IconResource = {
   hash: string,
   format: "zip" | "ico",
@@ -8,7 +10,7 @@ type Metadata = { appType: string?, icon: IconResource? }
 
 local AppInfo = {}
 -- Keep only decoded fields. A false entry means the file had no record for that AppID.
-local cache: { [string]: { size: number, mtime: number, entries: { [number]: Metadata | false } } } = {}
+local cache: { [string]: { info: fileInfo.Snapshot, entries: { [number]: Metadata | false } } } = {}
 
 local MAX_DEPTH = 64
 local FILE_LIMIT = 4 * 1024 * 1024
@@ -189,8 +191,8 @@ function AppInfo.readAsync(
     return
   end
   local cached = cache[path]
-  if not cached or cached.size ~= info.size or cached.mtime ~= info.mtime then
-    cached = { size = info.size, mtime = info.mtime, entries = {} }
+  if not cached or not fileInfo.sameFile(cached.info, info) then
+    cached = { info = info, entries = {} }
     cache[path] = cached
   end
   local missing, results = {}, {}
@@ -234,7 +236,7 @@ function AppInfo.readAsync(
     end
     if coroutine.status(parser) == "dead" then
       local after = noctalia.fileInfo(path)
-      if not after or after.size ~= info.size or after.mtime ~= info.mtime then
+      if not fileInfo.sameFile(info, after) then
         cache[path] = nil
         done(nil, "appinfo changed during scan")
       else

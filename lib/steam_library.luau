@@ -1,5 +1,6 @@
 local keyvalues = require("./keyvalues.luau")
 local appinfo = require("./appinfo.luau")
+local fileInfo = require("./file_info.luau")
 
 export type SteamApp = {
   appid: string,
@@ -78,10 +79,6 @@ local function parseManifest(contents, appid, library)
   return { name = state.name, installDir = installDir }
 end
 
-local function sameFile(a, b)
-  return a and b and a.size == b.size and a.mtime == b.mtime
-end
-
 function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({ SteamApp }, { string }) -> ())
   local roots = clientRoots()
   local rootPaths = {}
@@ -108,7 +105,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
       return nil
     end
     local cached = artworkCache[dir]
-    if cached and sameFile(cached.info, stamp) and (not cached.path or noctalia.fileExists(cached.path)) then
+    if cached and fileInfo.sameFile(cached.info, stamp) and (not cached.path or noctalia.fileExists(cached.path)) then
       nextArtwork[dir] = cached
       return cached.path
     end
@@ -208,7 +205,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
     local path = root.path .. "/steamapps/libraryfolders.vdf"
     local info = noctalia.fileInfo(path)
     local cached = folderCache[path]
-    if cached and sameFile(info, cached.info) then
+    if cached and fileInfo.sameFile(info, cached.info) then
       for _, folder in ipairs(cached.paths) do
         addLibrary(folder, root.client, root.path)
       end
@@ -234,7 +231,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
         if contents then
           local after = info and noctalia.fileInfo(path)
           local document, parseError = keyvalues.parse(contents)
-          if info and (#contents ~= info.size or not sameFile(info, after)) then
+          if info and (#contents ~= info.size or not fileInfo.sameFile(info, after)) then
             failed("libraryfolders changed during scan")
           elseif document and type(document.libraryfolders) == "table" then
             local paths = {}
@@ -318,7 +315,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
       if not seenApps[file.appid] then
         local info = noctalia.fileInfo(file.path)
         local cached = manifestCache[file.path]
-        if cached and sameFile(cached.info, info) then
+        if cached and fileInfo.sameFile(cached.info, info) then
           nextManifests[file.path] = cached
           addInstalled(file, cached.manifest)
           continue
@@ -337,7 +334,7 @@ function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({
               local after = info and noctalia.fileInfo(file.path)
               if parseError then
                 failed(parseError)
-              elseif info and (#contents ~= info.size or not sameFile(info, after)) then
+              elseif info and (#contents ~= info.size or not fileInfo.sameFile(info, after)) then
                 failed("manifest changed during scan")
               else
                 if info then
