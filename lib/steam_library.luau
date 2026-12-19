@@ -24,6 +24,12 @@ end
 
 local function clientRoots()
   local roots, seen = {}, {}
+  -- The first root wins both shared libraries and duplicate AppIDs.
+  local flatpak = noctalia.expandPath("~/.var/app/com.valvesoftware.Steam/.local/share/Steam")
+  local preferFlatpak = not noctalia.commandExists("steam") and noctalia.commandExists("flatpak")
+  if preferFlatpak then
+    addRoot(roots, seen, flatpak, "flatpak")
+  end
   local dataHome = noctalia.getenv("XDG_DATA_HOME")
   if dataHome then
     addRoot(roots, seen, dataHome .. "/Steam", "native")
@@ -31,7 +37,9 @@ local function clientRoots()
   addRoot(roots, seen, noctalia.expandPath("~/.local/share/Steam"), "native")
   addRoot(roots, seen, noctalia.expandPath("~/.steam/steam"), "native")
   addRoot(roots, seen, noctalia.expandPath("~/.steam/root"), "native")
-  addRoot(roots, seen, noctalia.expandPath("~/.var/app/com.valvesoftware.Steam/.local/share/Steam"), "flatpak")
+  if not preferFlatpak then
+    addRoot(roots, seen, flatpak, "flatpak")
+  end
   return roots
 end
 
