@@ -1,6 +1,6 @@
 id = "d-itu/steam"
 name = "Steam Launcher"
-version = "0.2.0"
+version = "0.2.1"
 plugin_api = 53
 icon = "brand-steam"
 
