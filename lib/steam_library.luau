@@ -69,7 +69,7 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
   end
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
-  local rootIndex, libraryIndex, fileIndex, metadataIndex, iconIndex = 1, 1, 1, 1, 1
+  local rootIndex, fileIndex, metadataIndex, iconIndex = 1, 1, 1, 1
   local iconResources, publishedIcons = {}, {}
 
   local function addLibrary(path, client, cacheRoot)
@@ -239,63 +239,60 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
   end
 
   function scanLibraries()
-    local library = libraries[libraryIndex]
-    if not library then
-      scanFiles()
-      return
-    end
-    libraryIndex = libraryIndex + 1
-    local steamapps = library.path .. "/steamapps"
-    local filenames, err = noctalia.listDir(steamapps)
-    if filenames then
-      table.sort(filenames)
-      for _, filename in ipairs(filenames) do
-        local appid = filename:match("^appmanifest_(%d+)%.acf$")
-        if appid and not seenApps[appid] then
-          seenApps[appid] = true
-          files[#files + 1] = { path = steamapps .. "/" .. filename, appid = appid, library = library }
+    for _, library in ipairs(libraries) do
+      local steamapps = library.path .. "/steamapps"
+      local filenames, err = noctalia.listDir(steamapps)
+      if filenames then
+        table.sort(filenames)
+        for _, filename in ipairs(filenames) do
+          local appid = filename:match("^appmanifest_(%d+)%.acf$")
+          if appid then
+            files[#files + 1] = { path = steamapps .. "/" .. filename, appid = appid, library = library }
+          end
         end
+      elseif not rootPaths[library.path] or noctalia.fileExists(steamapps) then
+        errors[#errors + 1] = steamapps .. ": " .. tostring(err)
       end
-    elseif not rootPaths[library.path] or noctalia.fileExists(steamapps) then
-      errors[#errors + 1] = steamapps .. ": " .. tostring(err)
     end
-    scanLibraries()
+    scanFiles()
   end
 
   function scanFiles()
-    local file = files[fileIndex]
-    if not file then
-      table.sort(apps, function(a, b)
-        if a.name == b.name then
-          return a.appid < b.appid
+    while files[fileIndex] do
+      local file = files[fileIndex]
+      fileIndex = fileIndex + 1
+      if not seenApps[file.appid] then
+        if
+          noctalia.readFileAsync(file.path, function(contents, err)
+            if contents then
+              local app, parseError = installedApp(contents, file.appid, file.library.path)
+              if app then
+                seenApps[file.appid] = true
+                app.client = file.library.client
+                app.cacheRoot = file.library.cacheRoot
+                app.iconPath = iconPath(file.library.cacheRoot, app.appid)
+                apps[#apps + 1] = app
+              elseif parseError then
+                errors[#errors + 1] = file.path .. ": " .. parseError
+              end
+            else
+              errors[#errors + 1] = file.path .. ": " .. tostring(err)
+            end
+            scanFiles()
+          end)
+        then
+          return
         end
-        return a.name < b.name
-      end)
-      scanMetadata()
-      return
+        errors[#errors + 1] = file.path .. ": could not queue read"
+      end
     end
-    fileIndex = fileIndex + 1
-    if
-      not noctalia.readFileAsync(file.path, function(contents, err)
-        if contents then
-          local app, parseError = installedApp(contents, file.appid, file.library.path)
-          if app then
-            app.client = file.library.client
-            app.cacheRoot = file.library.cacheRoot
-            app.iconPath = iconPath(file.library.cacheRoot, app.appid)
-            apps[#apps + 1] = app
-          elseif parseError then
-            errors[#errors + 1] = file.path .. ": " .. parseError
-          end
-        else
-          errors[#errors + 1] = file.path .. ": " .. tostring(err)
-        end
-        scanFiles()
-      end)
-    then
-      errors[#errors + 1] = file.path .. ": could not queue read"
-      scanFiles()
-    end
+    table.sort(apps, function(a, b)
+      if a.name == b.name then
+        return a.appid < b.appid
+      end
+      return a.name < b.name
+    end)
+    scanMetadata()
   end
 
   scanRoots()
