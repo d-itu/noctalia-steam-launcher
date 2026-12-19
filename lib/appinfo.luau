@@ -10,7 +10,7 @@ local function validHash(value)
 end
 
 -- Positions are one-based. Only the current block is retained for large files.
-local function parse(length, requested, checkpoint)
+local function parse(length, requested, checkpoint, warn)
   local block, start = "", 1
   local function locate(position)
     if position < start or position >= start + #block then
@@ -153,14 +153,20 @@ local function parse(length, requested, checkpoint)
       error("invalid record size for AppID " .. appid)
     end
     if requested[appid] then
-      results[appid] = record(position + 68, nextPosition - 1)
+      -- Recover only after verifying the next record boundary.
+      local ok, entry = pcall(record, position + 68, nextPosition - 1)
+      if ok then
+        results[appid] = entry
+      else
+        warn("AppID " .. appid .. ": " .. tostring(entry))
+      end
     end
     position = nextPosition
   end
   error("missing appinfo record terminator")
 end
 
-function AppInfo.readAsync(path, requested, done)
+function AppInfo.readAsync(path, requested, warn, done)
   local info, err = noctalia.fileInfo(path)
   if not info then
     done(nil, err)
@@ -179,7 +185,7 @@ function AppInfo.readAsync(path, requested, done)
     end
   end
   local parser = coroutine.create(function()
-    return parse(info.size, requested, checkpoint)
+    return parse(info.size, requested, checkpoint, warn)
   end)
   local function advance(data)
     deadline = os.clock() + 0.006

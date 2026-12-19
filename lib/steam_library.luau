@@ -183,7 +183,9 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
       scanMetadata()
       return
     end
-    appinfo.readAsync(path, requested, function(metadata, err)
+    appinfo.readAsync(path, requested, function(warning)
+      errors[#errors + 1] = path .. ": " .. warning
+    end, function(metadata, err)
       if not metadata then
         errors[#errors + 1] = path .. ": " .. tostring(err)
       else
