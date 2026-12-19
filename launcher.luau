@@ -126,19 +126,17 @@ local function refresh()
   end
 
   scanning = true
-  steamLibrary.scanAsync(function(found, errors)
+  steamLibrary.scanAsync(byId, function(found, errors)
     scanning = false
     lastScan = os.time()
     for _, err in ipairs(errors) do
       noctalia.log("Steam library: " .. err)
     end
-    if #found > 0 or #errors == 0 or #apps == 0 then
-      apps, byId = found, {}
-      for _, app in ipairs(apps) do
-        byId[app.appid] = app
-      end
-      updateIcons(apps, #errors == 0)
+    apps, byId = found, {}
+    for _, app in ipairs(apps) do
+      byId[app.appid] = app
     end
+    updateIcons(apps, #errors == 0)
     if currentQuery ~= nil then
       publish(currentQuery)
     end

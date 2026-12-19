@@ -50,11 +50,14 @@ local function installedApp(contents, appid, library)
   end
   local state = document.AppState
   if type(state) ~= "table" or state.appid ~= appid or type(state.name) ~= "string" or state.name == "" then
-    return nil
+    return nil, "invalid AppState"
   end
 
   local flags = tonumber(state.StateFlags)
-  if not flags or flags % 8 < 4 then
+  if not flags then
+    return nil, "invalid StateFlags"
+  end
+  if flags % 8 < 4 then
     return nil
   end
 
@@ -67,7 +70,7 @@ local function installedApp(contents, appid, library)
     or dir:find("/", 1, true)
     or dir:find("\\", 1, true)
   then
-    return nil
+    return nil, "invalid installdir"
   end
   local installDir = library .. "/steamapps/common/" .. dir
   local info = noctalia.fileInfo(installDir)
@@ -79,7 +82,7 @@ local function installedApp(contents, appid, library)
 end
 
 -- Reads one file per completion so no query callback parses an entire Steam library.
-function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
+function SteamLibrary.scanAsync(previous: { [string]: SteamApp }, onFinished: ({ SteamApp }, { string }) -> ())
   local roots = clientRoots()
   local rootPaths = {}
   for _, root in ipairs(roots) do
@@ -87,6 +90,7 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
   end
   local libraries, seenLibraries = {}, {}
   local files, apps, errors, seenApps = {}, {}, {}, {}
+  local failedLibraries, failedManifests = {}, {}
   local rootIndex, fileIndex, metadataIndex = 1, 1, 1
 
   local function addLibrary(path, client, cacheRoot)
@@ -136,19 +140,36 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
       return
     end
 
+    local function restoreMetadata(app)
+      local old = previous[app.appid]
+      if old and old.cacheRoot == app.cacheRoot then
+        app.appType = old.appType
+        app.iconResource = old.iconResource
+      end
+    end
+
     local path = root.path .. "/appcache/appinfo.vdf"
     if not noctalia.fileExists(path) then
+      for _, app in ipairs(matching) do
+        restoreMetadata(app)
+      end
       scanMetadata()
       return
     end
-    appinfo.readAsync(path, requested, function(warning)
+    local failedRecords = {}
+    appinfo.readAsync(path, requested, function(warning, appid)
+      failedRecords[appid] = true
       errors[#errors + 1] = path .. ": " .. warning
     end, function(metadata, err)
       if not metadata then
         errors[#errors + 1] = path .. ": " .. tostring(err)
-      else
-        for _, app in ipairs(matching) do
-          local entry = metadata[tonumber(app.appid)]
+      end
+      for _, app in ipairs(matching) do
+        local id = tonumber(app.appid)
+        if not metadata or failedRecords[id] then
+          restoreMetadata(app)
+        else
+          local entry = metadata[id]
           if entry then
             app.appType = entry.appType
             app.iconResource = entry.icon
@@ -172,6 +193,15 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
       scanRoots()
       return
     end
+    local function failed(reason)
+      errors[#errors + 1] = path .. ": " .. tostring(reason)
+      -- Recheck previously discovered libraries rather than restoring their entire contents.
+      for _, old in pairs(previous) do
+        if old.cacheRoot == root.path then
+          addLibrary(old.library, root.client, root.path)
+        end
+      end
+    end
     if
       not noctalia.readFileAsync(path, function(contents, err)
         if contents then
@@ -183,15 +213,15 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
               end
             end
           else
-            errors[#errors + 1] = path .. ": " .. (parseError or "missing libraryfolders")
+            failed(parseError or "missing libraryfolders")
           end
         else
-          errors[#errors + 1] = path .. ": " .. tostring(err)
+          failed(err)
         end
         scanRoots()
       end)
     then
-      errors[#errors + 1] = path .. ": could not queue read"
+      failed("could not queue read")
       scanRoots()
     end
   end
@@ -208,8 +238,12 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
             files[#files + 1] = { path = steamapps .. "/" .. filename, appid = appid, library = library }
           end
         end
-      elseif not rootPaths[library.path] or noctalia.fileExists(steamapps) then
-        errors[#errors + 1] = steamapps .. ": " .. tostring(err)
+      else
+        local exists = noctalia.fileExists(steamapps)
+        if exists or not rootPaths[library.path] then
+          failedLibraries[library.path] = exists
+          errors[#errors + 1] = steamapps .. ": " .. tostring(err)
+        end
       end
     end
     scanFiles()
@@ -220,6 +254,13 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
       local file = files[fileIndex]
       fileIndex = fileIndex + 1
       if not seenApps[file.appid] then
+        local function failed(reason)
+          errors[#errors + 1] = file.path .. ": " .. tostring(reason)
+          local old = previous[file.appid]
+          if old and old.library == file.library.path then
+            failedManifests[file.appid] = true
+          end
+        end
         if
           noctalia.readFileAsync(file.path, function(contents, err)
             if contents then
@@ -231,17 +272,23 @@ function SteamLibrary.scanAsync(onFinished: ({ SteamApp }, { string }) -> ())
                 app.iconPath = iconPath(file.library.cacheRoot, app.appid)
                 apps[#apps + 1] = app
               elseif parseError then
-                errors[#errors + 1] = file.path .. ": " .. parseError
+                failed(parseError)
               end
             else
-              errors[#errors + 1] = file.path .. ": " .. tostring(err)
+              failed(err)
             end
             scanFiles()
           end)
         then
           return
         end
-        errors[#errors + 1] = file.path .. ": could not queue read"
+        failed("could not queue read")
+      end
+    end
+    -- A readable duplicate always takes precedence over a stale manifest.
+    for id, old in pairs(previous) do
+      if not seenApps[id] and (failedLibraries[old.library] or failedManifests[id]) then
+        apps[#apps + 1] = table.clone(old)
       end
     end
     table.sort(apps, function(a, b)

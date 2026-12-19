@@ -166,7 +166,7 @@ local function parse(length, requested, checkpoint, warn)
       if ok then
         results[appid] = entry
       else
-        warn("AppID " .. appid .. ": " .. tostring(entry))
+        warn("AppID " .. appid .. ": " .. tostring(entry), appid)
       end
     end
     position = nextPosition
@@ -177,7 +177,7 @@ end
 function AppInfo.readAsync(
   path: string,
   requested: { [number]: boolean },
-  warn: (string) -> (),
+  warn: (string, number) -> (),
   done: ({ [number]: Metadata }?, string?) -> ()
 )
   local info, err = noctalia.fileInfo(path)
