@@ -3,9 +3,8 @@ local failedUntil = {}
 local unusable = {}
 local loaded = false
 
-local PNG_SIGNATURE = "\137PNG\r\n\26\n"
-local MAX_RESOURCE_SIZE = 8 * 1024 * 1024
-local PARSER_VERSION = 2
+local imageInfo = require("./image.luau")
+local PARSER_VERSION = 3
 
 local function cacheDirectory()
   local directory = noctalia.pluginDataDir()
@@ -49,78 +48,29 @@ local function markUnusable(directory, key, reason)
   end
 end
 
-local function u32(data, offset)
-  local a, b, c, d = data:byte(offset, offset + 3)
-  if not d then
-    return nil
-  end
-  return a + b * 256 + c * 65536 + d * 16777216
-end
-
-local function be32(data, offset)
-  local a, b, c, d = data:byte(offset, offset + 3)
-  if not d then
-    return nil
-  end
-  return a * 16777216 + b * 65536 + c * 256 + d
-end
-
 local function pngSize(data)
-  if
-    type(data) ~= "string"
-    or #data < 45
-    or #data > MAX_RESOURCE_SIZE
-    or data:sub(1, 8) ~= PNG_SIGNATURE
-    or data:sub(9, 12) ~= "\0\0\0\13"
-    or data:sub(13, 16) ~= "IHDR"
-    or data:sub(-12) ~= "\0\0\0\0IEND\174\66\96\130"
-  then
-    return nil
-  end
-  local width, height = be32(data, 17), be32(data, 21)
-  if width and height and width >= 32 and height >= 32 and width <= 4096 and height <= 4096 then
-    return width * height
-  end
-  return nil
+  local width, height = imageInfo.pngDimensions(data, 32, 4096)
+  return width and width * height
 end
 
 local function icoSize(data)
-  if type(data) ~= "string" or #data < 22 or #data > MAX_RESOURCE_SIZE or data:sub(1, 4) ~= "\0\0\1\0" then
-    return nil
-  end
-  local count = data:byte(5) + data:byte(6) * 256
-  if count == 0 or count > 256 or 6 + count * 16 > #data then
-    return nil
-  end
-  local best, bestBpp, bestOffset, bestLength
-  for index = 0, count - 1 do
-    local entry = 7 + index * 16
-    local width, height = data:byte(entry, entry + 1)
-    local bpp = data:byte(entry + 6) + data:byte(entry + 7) * 256
-    local area = (width == 0 and 256 or width) * (height == 0 and 256 or height)
-    local size, offset = u32(data, entry + 8), u32(data, entry + 12)
-    if area > (best or 0) or (area == best and bpp > bestBpp) then
-      best, bestBpp, bestOffset, bestLength = area, bpp, offset, size
+  local best, frame = 0, nil
+  for _, entry in ipairs(imageInfo.icoEntries(data)) do
+    local area = entry.width * entry.height
+    if area > best or (area == best and entry.bpp > frame.bpp) then
+      best, frame = area, entry
     end
   end
-  if
-    not best
-    or best < 32 * 32
-    or bestLength < 40
-    or bestOffset < 6 + count * 16
-    or bestOffset + bestLength > #data
-  then
+  if not frame or best < 32 * 32 or frame.length < 40 then
     return nil
   end
-  local image = data:sub(bestOffset + 1, bestOffset + bestLength)
-  if image:sub(1, 8) == PNG_SIGNATURE then
+  local image = data:sub(frame.offset + 1, frame.offset + frame.length)
+  if image:sub(1, 8) == imageInfo.PNG_SIGNATURE then
     if pngSize(image) then
       return best
     end
   else
-    local headerSize = u32(image, 1)
-    local width, height = u32(image, 5), u32(image, 9)
-    local bpp = image:byte(15) + image:byte(16) * 256
+    local headerSize, width, height, bpp = string.unpack("<I4I4I4xxI2", image)
     if
       headerSize
       and headerSize >= 40
@@ -264,7 +214,7 @@ function ShortcutIcons.resolve(appid, cacheRoot, resource, isVisible, done)
           return
         end
         local info = ok and noctalia.fileInfo(staging)
-        if not info or info.isDir or info.size > MAX_RESOURCE_SIZE then
+        if not info or info.isDir or info.size > imageInfo.MAX_SIZE then
           noctalia.removeFile(staging)
           failedUntil[failureKey] = os.time() + 300
           done(nil)

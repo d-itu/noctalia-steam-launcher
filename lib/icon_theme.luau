@@ -5,74 +5,30 @@ local working = false
 local published = {}
 local RECHECK_SECONDS = 300
 
-local PNG_SIGNATURE = "\137PNG\r\n\26\n"
-local MAX_IMAGE_SIZE = 8 * 1024 * 1024
+local imageInfo = require("./image.luau")
 
 local function enabled()
   return noctalia.getConfig("publish_hicolor_icons") ~= false
 end
 
-local function u32(data, at)
-  local a, b, c, d = data:byte(at, at + 3)
-  if d then
-    return a + b * 256 + c * 65536 + d * 16777216
-  end
-  return nil
-end
-
-local function be32(data, at)
-  local a, b, c, d = data:byte(at, at + 3)
-  if d then
-    return a * 16777216 + b * 65536 + c * 256 + d
-  end
-  return nil
-end
-
 local function pngDimensions(data)
-  if
-    not data
-    or #data < 45
-    or #data > MAX_IMAGE_SIZE
-    or data:sub(1, 8) ~= PNG_SIGNATURE
-    or data:sub(9, 16) ~= "\0\0\0\13IHDR"
-    or data:sub(-12) ~= "\0\0\0\0IEND\174\66\96\130"
-  then
-    return nil
-  end
-  local width, height = be32(data, 17), be32(data, 21)
-  if width and height and width >= 16 and height >= 16 and width <= 1024 and height <= 1024 then
-    return width, height
-  end
-  return nil
+  return imageInfo.pngDimensions(data, 16, 1024)
 end
 
 local function icoFrames(data)
-  if not data or #data < 22 or data:sub(1, 4) ~= "\0\0\1\0" then
-    return {}
-  end
-  local count = data:byte(5) + data:byte(6) * 256
-  if count == 0 or count > 256 or 6 + count * 16 > #data then
-    return {}
-  end
   local frames = {}
-  for index = 0, count - 1 do
-    local entry = 7 + index * 16
-    local width, height = data:byte(entry, entry + 1)
-    width, height = width == 0 and 256 or width, height == 0 and 256 or height
-    local bpp = data:byte(entry + 6) + data:byte(entry + 7) * 256
-    local length, offset = u32(data, entry + 8), u32(data, entry + 12)
-    if length and length > 0 and offset >= 6 + count * 16 and offset + length <= #data then
-      local image = data:sub(offset + 1, offset + length)
-      local pngWidth, pngHeight = pngDimensions(image)
-      if pngWidth then
-        width, height = pngWidth, pngHeight
-      end
-      if width == height and width >= 16 and width <= 1024 then
-        local key = tostring(width)
-        local previous = frames[key]
-        if not previous or bpp > previous.bpp or (bpp == previous.bpp and pngWidth and not previous.png) then
-          frames[key] = { index = index, bpp = bpp, png = pngWidth and image or nil, size = width }
-        end
+  for _, entry in ipairs(imageInfo.icoEntries(data)) do
+    local width, height, bpp = entry.width, entry.height, entry.bpp
+    local image = data:sub(entry.offset + 1, entry.offset + entry.length)
+    local pngWidth, pngHeight = pngDimensions(image)
+    if pngWidth then
+      width, height = pngWidth, pngHeight
+    end
+    if width == height and width >= 16 and width <= 1024 then
+      local key = tostring(width)
+      local previous = frames[key]
+      if not previous or bpp > previous.bpp or (bpp == previous.bpp and pngWidth and not previous.png) then
+        frames[key] = { index = entry.index, bpp = bpp, png = pngWidth and image or nil, size = width }
       end
     end
   end
