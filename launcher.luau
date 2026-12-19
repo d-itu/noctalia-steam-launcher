@@ -8,6 +8,7 @@ local byId = {}
 local lastScan = nil
 local scanning = false
 local currentQuery = nil
+local displayed, displayedById = {}, {}
 local publishHicolorIcons = noctalia.getConfig("publish_hicolor_icons") ~= false
 local rescanAfterCurrent = false
 
@@ -106,6 +107,10 @@ local function publish(text)
       glyph = "brand-steam",
     }
   end
+  displayed, displayedById = results, {}
+  for _, result in ipairs(results) do
+    displayedById[result.id] = result
+  end
   launcher.setResults(text, results)
 end
 
@@ -116,9 +121,7 @@ local function refresh()
   end
 
   scanning = true
-  local foundApps
   steamLibrary.scanAsync(isVisible, function(found, errors)
-    foundApps = found
     if #found > 0 or #errors == 0 or not lastScan then
       apps, byId = found, {}
       for _, app in ipairs(apps) do
@@ -128,9 +131,11 @@ local function refresh()
     if currentQuery ~= nil then
       publish(currentQuery)
     end
-  end, function()
-    if apps == foundApps and currentQuery ~= nil then
-      publish(currentQuery)
+  end, function(app)
+    local result = displayedById[app.appid]
+    if result and byId[app.appid] == app and result.icon ~= app.iconPath then
+      result.icon = app.iconPath
+      launcher.setResults(currentQuery, displayed)
     end
   end, function(errors)
     scanning = false
