@@ -104,10 +104,11 @@ function KeyValues.parse(input)
   local function parseObject(depth, nested)
     local result = {}
     while current.kind ~= "eof" and current.kind ~= "}" do
-      if current.kind ~= "string" then
-        return nil, errorAt("expected a key", current.line, current.column)
+      local keyToken = current
+      if keyToken.kind ~= "string" then
+        return nil, errorAt("expected a key", keyToken.line, keyToken.column)
       end
-      local key = current.value
+      local key = keyToken.value
       if not consume() then
         return nil, err
       end

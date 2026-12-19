@@ -38,10 +38,14 @@ end
 
 local function sameFilter(a, b)
   for key, value in pairs(a) do
-    if b[key] ~= value then return false end
+    if b[key] ~= value then
+      return false
+    end
   end
   for key in pairs(b) do
-    if a[key] == nil then return false end
+    if a[key] == nil then
+      return false
+    end
   end
   return true
 end
@@ -94,7 +98,11 @@ local function publish(text)
   end
 
   if #results == 0 and #apps == 0 then
-    results[1] = { id = "", title = scanning and "Loading Steam library…" or "No installed Steam apps found", glyph = "brand-steam" }
+    results[1] = {
+      id = "",
+      title = scanning and "Loading Steam library…" or "No installed Steam apps found",
+      glyph = "brand-steam",
+    }
   end
   launcher.setResults(text, results)
 end
@@ -145,7 +153,8 @@ end
 function onConfigChanged()
   local newPrefixes, newTypes = excludedPrefixes(), excludedTypes()
   local enabled = noctalia.getConfig("publish_hicolor_icons") ~= false
-  local needsRescan = not sameFilter(prefixes, newPrefixes) or not sameFilter(appTypes, newTypes)
+  local needsRescan = not sameFilter(prefixes, newPrefixes)
+    or not sameFilter(appTypes, newTypes)
     or (enabled and not publishHicolorIcons)
   prefixes, appTypes, publishHicolorIcons = newPrefixes, newTypes, enabled
   if needsRescan then

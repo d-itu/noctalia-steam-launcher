@@ -41,7 +41,14 @@ local function installedApp(contents, appid, library)
   end
 
   local dir = state.installdir
-  if type(dir) ~= "string" or dir == "" or dir == "." or dir == ".." or dir:find("/", 1, true) or dir:find("\\", 1, true) then
+  if
+    type(dir) ~= "string"
+    or dir == ""
+    or dir == "."
+    or dir == ".."
+    or dir:find("/", 1, true)
+    or dir:find("\\", 1, true)
+  then
     return nil
   end
   local installDir = library .. "/steamapps/common/" .. dir
@@ -97,13 +104,17 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
       app = apps[iconIndex]
       iconIndex = iconIndex + 1
       resource = isVisible(app) and iconResources[app.appid]
-      if resource then break end
+      if resource then
+        break
+      end
     end
     if not resource then
       if #errors == 0 then
         local visibleApps = {}
         for _, installed in ipairs(apps) do
-          if isVisible(installed) then visibleApps[#visibleApps + 1] = installed end
+          if isVisible(installed) then
+            visibleApps[#visibleApps + 1] = installed
+          end
         end
         iconTheme.cleanup(visibleApps, publishedIcons)
       end
@@ -162,55 +173,65 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
         matching[#matching + 1] = app
       end
     end
-    if #matching == 0 then scanMetadata(); return end
+    if #matching == 0 then
+      scanMetadata()
+      return
+    end
 
     local path = root.path .. "/appcache/appinfo.vdf"
-    if not noctalia.fileExists(path) then scanMetadata(); return end
-    if not noctalia.readFileAsync(path, function(contents, err)
-      if not contents then
-        errors[#errors + 1] = path .. ": " .. tostring(err)
-        scanMetadata()
-        return
-      end
-      local parser, parseError = appinfo.newParser(contents, requested)
-      if not parser then
-        errors[#errors + 1] = path .. ": " .. parseError
-        scanMetadata()
-        return
-      end
-      local function advance()
-        local metadata, stepError, finished = parser(64)
-        if stepError then
-          errors[#errors + 1] = path .. ": " .. stepError
+    if not noctalia.fileExists(path) then
+      scanMetadata()
+      return
+    end
+    if
+      not noctalia.readFileAsync(path, function(contents, err)
+        if not contents then
+          errors[#errors + 1] = path .. ": " .. tostring(err)
           scanMetadata()
           return
         end
-        if not finished then
-          -- A fresh callback gives the next batch its own CPU budget.
-          if not noctalia.readFileAsync("/dev/null", function(_, scheduleError)
-            if scheduleError then
-              errors[#errors + 1] = path .. ": " .. scheduleError
-              scanMetadata()
-            else
-              advance()
-            end
-          end) then
-            errors[#errors + 1] = path .. ": could not queue parser continuation"
-            scanMetadata()
-          end
+        local parser, parseError = appinfo.newParser(contents, requested)
+        if not parser then
+          errors[#errors + 1] = path .. ": " .. parseError
+          scanMetadata()
           return
         end
-        for _, app in ipairs(matching) do
-          local entry = metadata[tonumber(app.appid)]
-          if entry then
-            app.appType = entry.appType
-            iconResources[app.appid] = entry.icon
+        local function advance()
+          local metadata, stepError, finished = parser(64)
+          if stepError then
+            errors[#errors + 1] = path .. ": " .. stepError
+            scanMetadata()
+            return
           end
+          if not finished then
+            -- A fresh callback gives the next batch its own CPU budget.
+            if
+              not noctalia.readFileAsync("/dev/null", function(_, scheduleError)
+                if scheduleError then
+                  errors[#errors + 1] = path .. ": " .. scheduleError
+                  scanMetadata()
+                else
+                  advance()
+                end
+              end)
+            then
+              errors[#errors + 1] = path .. ": could not queue parser continuation"
+              scanMetadata()
+            end
+            return
+          end
+          for _, app in ipairs(matching) do
+            local entry = metadata[tonumber(app.appid)]
+            if entry then
+              app.appType = entry.appType
+              iconResources[app.appid] = entry.icon
+            end
+          end
+          scanMetadata()
         end
-        scanMetadata()
-      end
-      advance()
-    end) then
+        advance()
+      end)
+    then
       errors[#errors + 1] = path .. ": could not queue read"
       scanMetadata()
     end
@@ -229,23 +250,25 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
       scanRoots()
       return
     end
-    if not noctalia.readFileAsync(path, function(contents, err)
-      if contents then
-        local document, parseError = keyvalues.parse(contents)
-        if document and type(document.libraryfolders) == "table" then
-          for _, folder in pairs(document.libraryfolders) do
-            if type(folder) == "table" then
-              addLibrary(folder.path, root.client, root.path)
+    if
+      not noctalia.readFileAsync(path, function(contents, err)
+        if contents then
+          local document, parseError = keyvalues.parse(contents)
+          if document and type(document.libraryfolders) == "table" then
+            for _, folder in pairs(document.libraryfolders) do
+              if type(folder) == "table" then
+                addLibrary(folder.path, root.client, root.path)
+              end
             end
+          else
+            errors[#errors + 1] = path .. ": " .. (parseError or "missing libraryfolders")
           end
         else
-          errors[#errors + 1] = path .. ": " .. (parseError or "missing libraryfolders")
+          errors[#errors + 1] = path .. ": " .. tostring(err)
         end
-      else
-        errors[#errors + 1] = path .. ": " .. tostring(err)
-      end
-      scanRoots()
-    end) then
+        scanRoots()
+      end)
+    then
       errors[#errors + 1] = path .. ": could not queue read"
       scanRoots()
     end
@@ -288,22 +311,24 @@ function SteamLibrary.scanAsync(isVisible, onApps, onIcon, onFinished)
       return
     end
     fileIndex = fileIndex + 1
-    if not noctalia.readFileAsync(file.path, function(contents, err)
-      if contents then
-        local app, parseError = installedApp(contents, file.appid, file.library.path)
-        if app then
-          app.client = file.library.client
-          app.cacheRoot = file.library.cacheRoot
-          app.iconPath = iconPath(file.library.cacheRoot, app.appid)
-          apps[#apps + 1] = app
-        elseif parseError then
-          errors[#errors + 1] = file.path .. ": " .. parseError
+    if
+      not noctalia.readFileAsync(file.path, function(contents, err)
+        if contents then
+          local app, parseError = installedApp(contents, file.appid, file.library.path)
+          if app then
+            app.client = file.library.client
+            app.cacheRoot = file.library.cacheRoot
+            app.iconPath = iconPath(file.library.cacheRoot, app.appid)
+            apps[#apps + 1] = app
+          elseif parseError then
+            errors[#errors + 1] = file.path .. ": " .. parseError
+          end
+        else
+          errors[#errors + 1] = file.path .. ": " .. tostring(err)
         end
-      else
-        errors[#errors + 1] = file.path .. ": " .. tostring(err)
-      end
-      scanFiles()
-    end) then
+        scanFiles()
+      end)
+    then
       errors[#errors + 1] = file.path .. ": could not queue read"
       scanFiles()
     end

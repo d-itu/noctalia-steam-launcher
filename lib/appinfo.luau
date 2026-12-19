@@ -154,10 +154,14 @@ end
 -- Each step resumes at the last record or KeyValues field.
 function AppInfo.newParser(input, requested)
   local ok, parser = pcall(newParser, input, requested)
-  if not ok then return nil, parser end
+  if not ok then
+    return nil, parser
+  end
   return function(limit)
     local success, result, finished = pcall(parser, limit or 128)
-    if success then return result, nil, finished end
+    if success then
+      return result, nil, finished
+    end
     return nil, result, true
   end
 end
@@ -165,10 +169,14 @@ end
 -- requested is a set keyed by numeric or string AppID; absent icons are omitted.
 function AppInfo.iconResources(input, requested)
   local parser, err = AppInfo.newParser(input, requested)
-  if not parser then return nil, err end
+  if not parser then
+    return nil, err
+  end
   while true do
     local result, parseError, finished = parser(128)
-    if parseError then return nil, parseError end
+    if parseError then
+      return nil, parseError
+    end
     if finished then
       local resources = {}
       for appid, metadata in pairs(result) do
@@ -181,7 +189,9 @@ end
 
 function AppInfo.iconHashes(input, requested)
   local resources, err = AppInfo.iconResources(input, requested)
-  if not resources then return nil, err end
+  if not resources then
+    return nil, err
+  end
   local hashes = {}
   for appid, resource in pairs(resources) do
     hashes[appid] = resource.hash
