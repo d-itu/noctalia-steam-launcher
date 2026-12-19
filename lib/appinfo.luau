@@ -7,6 +7,8 @@ export type IconResource = {
 type Metadata = { appType: string?, icon: IconResource? }
 
 local AppInfo = {}
+-- Keep only decoded fields. A false entry means the file had no record for that AppID.
+local cache: { [string]: { size: number, mtime: number, entries: { [number]: Metadata | false } } } = {}
 
 local MAX_DEPTH = 64
 local FILE_LIMIT = 4 * 1024 * 1024
@@ -182,7 +184,26 @@ function AppInfo.readAsync(
 )
   local info, err = noctalia.fileInfo(path)
   if not info then
+    cache[path] = nil
     done(nil, err)
+    return
+  end
+  local cached = cache[path]
+  if not cached or cached.size ~= info.size or cached.mtime ~= info.mtime then
+    cached = { size = info.size, mtime = info.mtime, entries = {} }
+    cache[path] = cached
+  end
+  local missing, results = {}, {}
+  for id in pairs(requested) do
+    local entry = cached.entries[id]
+    if entry == nil then
+      missing[id] = true
+    elseif entry then
+      results[id] = entry
+    end
+  end
+  if not next(missing) then
+    done(results)
     return
   end
   local large = info.size > FILE_LIMIT
@@ -198,7 +219,11 @@ function AppInfo.readAsync(
     end
   end
   local parser = coroutine.create(function()
-    return parse(info.size, requested, checkpoint, warn)
+    return parse(info.size, missing, checkpoint, function(message, id)
+      -- Malformed records must be retried, not cached as absent.
+      missing[id] = nil
+      warn(message, id)
+    end)
   end)
   local function advance(data)
     deadline = os.clock() + 0.006
@@ -209,10 +234,15 @@ function AppInfo.readAsync(
     end
     if coroutine.status(parser) == "dead" then
       local after = noctalia.fileInfo(path)
-      if not after or after.size ~= info.size or math.abs(after.mtime - info.mtime) > 0.0001 then
+      if not after or after.size ~= info.size or after.mtime ~= info.mtime then
+        cache[path] = nil
         done(nil, "appinfo changed during scan")
       else
-        done(request)
+        for id in pairs(missing) do
+          cached.entries[id] = request[id] or false
+          results[id] = request[id]
+        end
+        done(results)
       end
       return
     end
