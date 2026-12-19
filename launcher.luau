@@ -100,10 +100,10 @@ local function publish(text)
   end
 
   if #results == 0 and (#apps == 0 or query == "") then
-    local title = #apps > 0 and "All installed Steam apps are filtered out" or "No installed Steam apps found"
+    local key = #apps > 0 and "launcher.filtered" or "launcher.empty"
     results[1] = {
       id = "",
-      title = scanning and #apps == 0 and "Loading Steam library…" or title,
+      title = noctalia.tr(scanning and #apps == 0 and "launcher.loading" or key),
       glyph = "brand-steam",
     }
   end
@@ -191,19 +191,19 @@ function onActivate(id)
   local command
   if app.client == "flatpak" then
     if not noctalia.commandExists("flatpak") then
-      noctalia.notifyError("Steam", "Flatpak is not available")
+      noctalia.notifyError("Steam", noctalia.tr("launcher.unavailable", { command = "Flatpak" }))
       return
     end
     command = { "flatpak", "run", "com.valvesoftware.Steam", "-applaunch", app.appid }
   else
     if not noctalia.commandExists("steam") then
-      noctalia.notifyError("Steam", "Steam is not available")
+      noctalia.notifyError("Steam", noctalia.tr("launcher.unavailable", { command = "Steam" }))
       return
     end
     command = { "steam", "-applaunch", app.appid }
   end
 
   if not noctalia.runAsync(command) then
-    noctalia.notifyError("Steam", "Could not launch " .. app.name)
+    noctalia.notifyError("Steam", noctalia.tr("launcher.launch_failed", { name = app.name }))
   end
 end

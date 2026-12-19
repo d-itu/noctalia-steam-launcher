@@ -1,4 +1,9 @@
 {
+  "launcher.loading": "Loading Steam library…",
+  "launcher.empty": "No installed Steam apps found",
+  "launcher.filtered": "All installed Steam apps are filtered out",
+  "launcher.unavailable": "{command} is not available",
+  "launcher.launch_failed": "Could not launch {name}",
   "settings.excluded_name_prefixes.label": "Excluded name prefixes",
   "settings.excluded_name_prefixes.description": "Hide installed Steam entries whose names start with any of these values (case insensitive).",
   "settings.excluded_app_types.label": "Excluded app types",
